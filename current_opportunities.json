@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "id": "bologna_as roma_1x2",
+    "match": "Bologna vs AS Roma",
+    "home": "Bologna",
+    "away": "AS Roma",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 5.13,
+    "raw_profit": 6.04,
+    "probability": 0.939608,
+    "best_odds": {
+      "1": [
+        4.81,
+        "TopBet"
+      ],
+      "X": [
+        4.1,
+        "GSB"
+      ],
+      "2": [
+        2.05,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2200,
+      "X": 2600,
+      "2": 5200
+    },
+    "payouts": {
+      "1": 10582.0,
+      "X": 10660.0,
+      "2": 10660.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 10582.0,
+    "actual_profit_after_rounding": 5.82,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-11-29T20:48:22.493979+00:00"
+  }
+]
