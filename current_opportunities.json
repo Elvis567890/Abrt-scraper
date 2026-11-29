@@ -42,6 +42,51 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-11-29T11:50:18.768823+00:00"
+    "detected_at": "2026-11-29T11:52:22.709706+00:00"
+  },
+  {
+    "id": "everton_liverpool_1x2",
+    "match": "Everton vs Liverpool",
+    "home": "Everton",
+    "away": "Liverpool",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 7.44,
+    "raw_profit": 8.76,
+    "probability": 0.912417,
+    "best_odds": {
+      "1": [
+        4.78,
+        "1xBet"
+      ],
+      "X": [
+        4.2,
+        "GSB"
+      ],
+      "2": [
+        2.15,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2300,
+      "X": 2600,
+      "2": 5100
+    },
+    "payouts": {
+      "1": 10994.0,
+      "X": 10920.0,
+      "2": 10965.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 10920.0,
+    "actual_profit_after_rounding": 9.2,
+    "bookmakers": [
+      "1xBet",
+      "Fortebet",
+      "GSB"
+    ],
+    "detected_at": "2026-11-29T11:52:22.709219+00:00"
   }
 ]
