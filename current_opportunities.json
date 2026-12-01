@@ -1,5 +1,50 @@
 [
   {
+    "id": "real sociedad_real madrid_1x2",
+    "match": "Real Sociedad vs Real Madrid",
+    "home": "Real Sociedad",
+    "away": "Real Madrid",
+    "league": "Spain. La Liga",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 27.16,
+    "raw_profit": 31.95,
+    "probability": 0.680463,
+    "best_odds": {
+      "1": [
+        6.4,
+        "Melbet"
+      ],
+      "X": [
+        5.65,
+        "TopBet"
+      ],
+      "2": [
+        2.88,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2300,
+      "X": 2600,
+      "2": 5100
+    },
+    "payouts": {
+      "1": 14720.0,
+      "X": 14690.0,
+      "2": 14688.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 14688.0,
+    "actual_profit_after_rounding": 46.88,
+    "bookmakers": [
+      "Fortebet",
+      "Melbet",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-01T20:00:37.593728+00:00"
+  },
+  {
     "id": "rubio nu_cerro porteno_1x2",
     "match": "Rubio Nu vs Cerro Porteno",
     "home": "Rubio Nu",
@@ -42,6 +87,6 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-01T19:58:24.045197+00:00"
+    "detected_at": "2026-12-01T20:00:37.596175+00:00"
   }
 ]
