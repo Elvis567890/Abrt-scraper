@@ -4,7 +4,7 @@
     "match": "Real Sociedad vs Real Madrid",
     "home": "Real Sociedad",
     "away": "Real Madrid",
-    "league": "",
+    "league": "Spain. La Liga",
     "market": "1X2",
     "market_code": "1x2",
     "profit": 26.33,
@@ -17,7 +17,7 @@
       ],
       "X": [
         5.5,
-        "TopBet"
+        "ChampionBet"
       ],
       "2": [
         2.84,
@@ -38,55 +38,10 @@
     "minimum_payout": 14400.0,
     "actual_profit_after_rounding": 44.0,
     "bookmakers": [
+      "ChampionBet",
       "Fortebet",
-      "Melbet",
-      "TopBet"
+      "Melbet"
     ],
-    "detected_at": "2026-12-02T14:58:25.665988+00:00"
-  },
-  {
-    "id": "bologna_as roma_1x2",
-    "match": "Bologna vs AS Roma",
-    "home": "Bologna",
-    "away": "AS Roma",
-    "league": "",
-    "market": "1X2",
-    "market_code": "1x2",
-    "profit": 9.51,
-    "raw_profit": 11.19,
-    "probability": 0.888139,
-    "best_odds": {
-      "1": [
-        4.96,
-        "TopBet"
-      ],
-      "X": [
-        4.2,
-        "GSB"
-      ],
-      "2": [
-        2.23,
-        "Fortebet"
-      ]
-    },
-    "stakes": {
-      "1": 2250,
-      "X": 2700,
-      "2": 5050
-    },
-    "payouts": {
-      "1": 11160.0,
-      "X": 11340.0,
-      "2": 11261.5
-    },
-    "total_stake": 10000,
-    "minimum_payout": 11160.0,
-    "actual_profit_after_rounding": 11.6,
-    "bookmakers": [
-      "Fortebet",
-      "GSB",
-      "TopBet"
-    ],
-    "detected_at": "2026-12-02T14:58:25.665540+00:00"
+    "detected_at": "2026-12-02T15:00:28.957369+00:00"
   }
 ]
