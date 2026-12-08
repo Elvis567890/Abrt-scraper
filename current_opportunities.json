@@ -1,10 +1,55 @@
 [
   {
+    "id": "kolos kovalivka_polissya zhytomyr_1x2",
+    "match": "Kolos Kovalivka vs Polissya Zhytomyr",
+    "home": "Kolos Kovalivka",
+    "away": "Polissya Zhytomyr",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 24.37,
+    "raw_profit": 28.68,
+    "probability": 0.713243,
+    "best_odds": {
+      "1": [
+        7.8,
+        "TopBet"
+      ],
+      "X": [
+        4.6,
+        "GSB"
+      ],
+      "2": [
+        2.72,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 1800,
+      "X": 3050,
+      "2": 5150
+    },
+    "payouts": {
+      "1": 14040.0,
+      "X": 14030.0,
+      "2": 14008.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 14008.0,
+    "actual_profit_after_rounding": 40.08,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-08T15:20:42.255311+00:00"
+  },
+  {
     "id": "yokohama_tokyo_1x2",
-    "match": "Yokohama FC vs FC Tokyo",
-    "home": "Yokohama FC",
-    "away": "FC Tokyo",
-    "league": "Emperor Cup",
+    "match": "Yokohama vs Tokyo",
+    "home": "Yokohama",
+    "away": "Tokyo",
+    "league": "",
     "market": "1X2",
     "market_code": "1x2",
     "profit": 13.04,
@@ -42,6 +87,6 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-08T15:18:20.724872+00:00"
+    "detected_at": "2026-12-08T15:20:42.255190+00:00"
   }
 ]
