@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "id": "yokohama_tokyo_1x2",
+    "match": "Yokohama vs Tokyo",
+    "home": "Yokohama",
+    "away": "Tokyo",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 13.36,
+    "raw_profit": 15.72,
+    "probability": 0.842779,
+    "best_odds": {
+      "1": [
+        5.7,
+        "TopBet"
+      ],
+      "X": [
+        4.3,
+        "GSB"
+      ],
+      "2": [
+        2.3,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2100,
+      "X": 2750,
+      "2": 5150
+    },
+    "payouts": {
+      "1": 11970.0,
+      "X": 11825.0,
+      "2": 11845.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 11825.0,
+    "actual_profit_after_rounding": 18.25,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-08T17:54:24.063203+00:00"
+  }
+]
