@@ -1,5 +1,50 @@
 [
   {
+    "id": "bangor_linfield_1x2",
+    "match": "Bangor  vs Linfield",
+    "home": "Bangor ",
+    "away": "Linfield",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 31.08,
+    "raw_profit": 36.57,
+    "probability": 0.634312,
+    "best_odds": {
+      "1": [
+        8.95,
+        "TopBet"
+      ],
+      "X": [
+        5.0,
+        "GSB"
+      ],
+      "2": [
+        3.1,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 1750,
+      "X": 3150,
+      "2": 5100
+    },
+    "payouts": {
+      "1": 15662.5,
+      "X": 15750.0,
+      "2": 15810.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 15662.5,
+    "actual_profit_after_rounding": 56.62,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-11T18:54:32.523930+00:00"
+  },
+  {
     "id": "veres rivne_kharkiv_1x2",
     "match": "Veres Rivne vs FC Kharkiv",
     "home": "Veres Rivne",
@@ -42,7 +87,7 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-11T18:52:32.830678+00:00"
+    "detected_at": "2026-12-11T18:54:32.523847+00:00"
   },
   {
     "id": "fulham_brentford_1x2",
@@ -87,6 +132,6 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-11T18:52:32.827451+00:00"
+    "detected_at": "2026-12-11T18:54:32.521394+00:00"
   }
 ]
