@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "id": "cartagena_sevilla_1x2",
+    "match": "Cartagena vs Sevilla",
+    "home": "Cartagena",
+    "away": "Sevilla",
+    "league": "Spain Copa del Rey",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 9.6,
+    "raw_profit": 11.29,
+    "probability": 0.88709,
+    "best_odds": {
+      "1": [
+        4.9,
+        "GSB"
+      ],
+      "X": [
+        4.3,
+        "Melbet"
+      ],
+      "2": [
+        2.22,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2300,
+      "X": 2600,
+      "2": 5100
+    },
+    "payouts": {
+      "1": 11270.0,
+      "X": 11180.0,
+      "2": 11322.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 11180.0,
+    "actual_profit_after_rounding": 11.8,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "Melbet"
+    ],
+    "detected_at": "2026-12-15T10:32:26.096832+00:00"
+  }
+]
