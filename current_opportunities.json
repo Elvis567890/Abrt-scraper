@@ -1,5 +1,50 @@
 [
   {
+    "id": "crystal palace_arsenal_1x2",
+    "match": "Crystal Palace vs Arsenal",
+    "home": "Crystal Palace",
+    "away": "Arsenal",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 30.99,
+    "raw_profit": 36.46,
+    "probability": 0.63537,
+    "best_odds": {
+      "1": [
+        8.3,
+        "Melbet"
+      ],
+      "X": [
+        5.2,
+        "GSB"
+      ],
+      "2": [
+        3.1,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 1900,
+      "X": 3050,
+      "2": 5050
+    },
+    "payouts": {
+      "1": 15770.0,
+      "X": 15860.0,
+      "2": 15655.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 15655.0,
+    "actual_profit_after_rounding": 56.55,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "Melbet"
+    ],
+    "detected_at": "2026-12-27T16:50:36.802589+00:00"
+  },
+  {
     "id": "brisbane roar_perth glory_1x2",
     "match": "Brisbane Roar vs Perth Glory ",
     "home": "Brisbane Roar",
@@ -42,7 +87,7 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-27T16:48:39.518164+00:00"
+    "detected_at": "2026-12-27T16:50:36.803635+00:00"
   },
   {
     "id": "bromley_oxford utd_1x2",
@@ -87,6 +132,6 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-27T16:48:39.518674+00:00"
+    "detected_at": "2026-12-27T16:50:36.804196+00:00"
   }
 ]
