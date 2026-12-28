@@ -42,7 +42,7 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-28T08:36:31.103974+00:00"
+    "detected_at": "2026-12-28T08:38:24.940800+00:00"
   },
   {
     "id": "hornchurch_boreham wood_1x2",
@@ -87,7 +87,52 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-28T08:36:31.101509+00:00"
+    "detected_at": "2026-12-28T08:38:24.939011+00:00"
+  },
+  {
+    "id": "everton_manchester city_1x2",
+    "match": "Everton vs Manchester City",
+    "home": "Everton",
+    "away": "Manchester City",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 4.74,
+    "raw_profit": 5.57,
+    "probability": 0.944254,
+    "best_odds": {
+      "1": [
+        4.9,
+        "Melbet"
+      ],
+      "X": [
+        4.3,
+        "GSB"
+      ],
+      "2": [
+        1.97,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2150,
+      "X": 2450,
+      "2": 5400
+    },
+    "payouts": {
+      "1": 10535.0,
+      "X": 10535.0,
+      "2": 10638.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 10535.0,
+    "actual_profit_after_rounding": 5.35,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "Melbet"
+    ],
+    "detected_at": "2026-12-28T08:38:24.938836+00:00"
   },
   {
     "id": "bromley_oxford utd_1x2",
@@ -132,6 +177,6 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-28T08:36:31.102014+00:00"
+    "detected_at": "2026-12-28T08:38:24.939356+00:00"
   }
 ]
