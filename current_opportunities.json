@@ -1,5 +1,50 @@
 [
   {
+    "id": "al jandal_al ula_1x2",
+    "match": "Al Jandal vs Al Ula",
+    "home": "Al Jandal",
+    "away": "Al Ula",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 33.98,
+    "raw_profit": 39.97,
+    "probability": 0.600276,
+    "best_odds": {
+      "1": [
+        10.2,
+        "TopBet"
+      ],
+      "X": [
+        6.0,
+        "GSB"
+      ],
+      "2": [
+        2.98,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 1650,
+      "X": 2800,
+      "2": 5550
+    },
+    "payouts": {
+      "1": 16830.0,
+      "X": 16800.0,
+      "2": 16539.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 16539.0,
+    "actual_profit_after_rounding": 65.39,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-28T10:24:26.986810+00:00"
+  },
+  {
     "id": "portadown_larne_1x2",
     "match": "Portadown vs Larne",
     "home": "Portadown",
@@ -42,7 +87,7 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-28T10:22:27.224740+00:00"
+    "detected_at": "2026-12-28T10:24:26.987163+00:00"
   },
   {
     "id": "brisbane roar_perth glory_1x2",
@@ -87,7 +132,7 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-28T10:22:27.223621+00:00"
+    "detected_at": "2026-12-28T10:24:26.986311+00:00"
   },
   {
     "id": "bromley_oxford utd_1x2",
@@ -132,6 +177,6 @@
       "GSB",
       "TopBet"
     ],
-    "detected_at": "2026-12-28T10:22:27.222283+00:00"
+    "detected_at": "2026-12-28T10:24:26.985304+00:00"
   }
 ]
