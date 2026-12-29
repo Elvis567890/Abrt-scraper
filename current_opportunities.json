@@ -1,1 +1,92 @@
-[]
+[
+  {
+    "id": "portadown_larne_1x2",
+    "match": "Portadown vs Larne",
+    "home": "Portadown",
+    "away": "Larne",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 29.83,
+    "raw_profit": 35.09,
+    "probability": 0.64909,
+    "best_odds": {
+      "1": [
+        8.25,
+        "TopBet"
+      ],
+      "X": [
+        5.2,
+        "GSB"
+      ],
+      "2": [
+        2.98,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 1850,
+      "X": 2950,
+      "2": 5200
+    },
+    "payouts": {
+      "1": 15262.5,
+      "X": 15340.0,
+      "2": 15496.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 15262.5,
+    "actual_profit_after_rounding": 52.62,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-29T17:14:40.102337+00:00"
+  },
+  {
+    "id": "everton_manchester city_1x2",
+    "match": "Everton vs Manchester City",
+    "home": "Everton",
+    "away": "Manchester City",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 6.19,
+    "raw_profit": 7.28,
+    "probability": 0.927195,
+    "best_odds": {
+      "1": [
+        5.2,
+        "Melbet"
+      ],
+      "X": [
+        4.4,
+        "GSB"
+      ],
+      "2": [
+        1.97,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2050,
+      "X": 2450,
+      "2": 5500
+    },
+    "payouts": {
+      "1": 10660.0,
+      "X": 10780.0,
+      "2": 10835.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 10660.0,
+    "actual_profit_after_rounding": 6.6,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "Melbet"
+    ],
+    "detected_at": "2026-12-29T17:14:40.100698+00:00"
+  }
+]
