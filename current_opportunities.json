@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "id": "everton_manchester city_1x2",
+    "match": "Everton vs Manchester City",
+    "home": "Everton",
+    "away": "Manchester City",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 6.75,
+    "raw_profit": 7.94,
+    "probability": 0.920609,
+    "best_odds": {
+      "1": [
+        5.61,
+        "1xBet"
+      ],
+      "X": [
+        4.26,
+        "ChampionBet"
+      ],
+      "2": [
+        1.97,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 1950,
+      "X": 2550,
+      "2": 5500
+    },
+    "payouts": {
+      "1": 10939.5,
+      "X": 10863.0,
+      "2": 10835.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 10835.0,
+    "actual_profit_after_rounding": 8.35,
+    "bookmakers": [
+      "1xBet",
+      "ChampionBet",
+      "Fortebet"
+    ],
+    "detected_at": "2026-12-29T20:04:24.360539+00:00"
+  }
+]
