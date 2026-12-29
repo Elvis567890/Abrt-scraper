@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "id": "fulham_arsenal_1x2",
+    "match": "Fulham vs Arsenal",
+    "home": "Fulham",
+    "away": "Arsenal",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 21.56,
+    "raw_profit": 25.37,
+    "probability": 0.74631,
+    "best_odds": {
+      "1": [
+        6.75,
+        "Melbet"
+      ],
+      "X": [
+        4.5,
+        "GSB"
+      ],
+      "2": [
+        2.66,
+        "Fortebet"
+      ]
+    },
+    "stakes": {
+      "1": 2000,
+      "X": 3000,
+      "2": 5000
+    },
+    "payouts": {
+      "1": 13500.0,
+      "X": 13500.0,
+      "2": 13300.0
+    },
+    "total_stake": 10000,
+    "minimum_payout": 13300.0,
+    "actual_profit_after_rounding": 33.0,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "Melbet"
+    ],
+    "detected_at": "2026-12-29T23:56:25.884789+00:00"
+  }
+]
