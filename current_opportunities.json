@@ -1,1 +1,47 @@
-[]
+[
+  {
+    "id": "sydney_brisbane roar_1x2",
+    "match": "Sydney FC vs Brisbane Roar",
+    "home": "Sydney FC",
+    "away": "Brisbane Roar",
+    "league": "",
+    "market": "1X2",
+    "market_code": "1x2",
+    "profit": 0.55,
+    "raw_profit": 0.65,
+    "probability": 0.993526,
+    "best_odds": {
+      "1": [
+        2.15,
+        "GSB"
+      ],
+      "X": [
+        3.8,
+        "Fortebet"
+      ],
+      "2": [
+        3.77,
+        "TopBet"
+      ]
+    },
+    "stakes": {
+      "1": 4700,
+      "X": 2650,
+      "2": 2650
+    },
+    "payouts": {
+      "1": 10105.0,
+      "X": 10070.0,
+      "2": 9990.5
+    },
+    "total_stake": 10000,
+    "minimum_payout": 9990.5,
+    "actual_profit_after_rounding": -0.1,
+    "bookmakers": [
+      "Fortebet",
+      "GSB",
+      "TopBet"
+    ],
+    "detected_at": "2026-12-30T06:44:24.988947+00:00"
+  }
+]
