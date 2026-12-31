@@ -7,12 +7,9 @@ from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
-import urllib3
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from bs4 import BeautifulSoup
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 env = os.getenv
 TAX_RATE = float(env("TAX_RATE", "0.15"))
@@ -26,7 +23,7 @@ TOTAL_STAKE = int(env("TOTAL_STAKE", "10000"))
 STAKE_STEP = int(env("STAKE_STEP", "50"))
 MAX_ARBS = int(env("MAX_ARBS", "500"))
 NAME_MATCH = float(env("NAME_MATCH", "0.85"))
-KICKOFF_GAP = int(env("KICKOFF_GAP", "900"))  # seconds
+KICKOFF_GAP = int(env("KICKOFF_GAP", "900"))
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
 EVENTS_FILE = env("EVENTS_FILE", "events.json")
@@ -38,9 +35,13 @@ HTML_FILE = env("HTML_FILE", "index.html")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("arb-scanner")
 
+USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+)
+
 HEADERS = {
-    "User-Agent": ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
-                   "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"),
+    "User-Agent": USER_AGENT,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9",
 }
@@ -80,18 +81,16 @@ def to_epoch(value):
 
 
 def iso_epoch(text, utc_offset=0):
-    """ISO time to UTC seconds. utc_offset applies when the text has no zone."""
     try:
         dt = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
     except ValueError:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone(timedelta(hours=utc_offset)))
-    return dt.timestamp()
+    return int(dt.timestamp())
 
 
 def make_event(book, league, home, away, market, odds, kickoff=None):
-    """Return a clean event, or None if unusable or already started."""
     outcomes = MARKETS[market][0]
     odds = {k: clean_odd(odds.get(k)) for k in outcomes}
     kickoff = to_epoch(kickoff)
@@ -101,8 +100,15 @@ def make_event(book, league, home, away, market, odds, kickoff=None):
         return None
     if kickoff and kickoff <= time.time():
         return None
-    return {"bookmaker": book, "league": league or "", "home": home, "away": away,
-            "market": market, "odds": odds, "kickoff": kickoff}
+    return {
+        "bookmaker": book,
+        "league": league or "",
+        "home": home,
+        "away": away,
+        "market": market,
+        "odds": odds,
+        "kickoff": kickoff,
+    }
 
 
 def normalize(name):
@@ -114,7 +120,6 @@ def normalize(name):
 
 
 def team_tags(name):
-    """Women, youth and reserve sides must never match senior sides."""
     return set(re.findall(r"\b(u\d{2}|women|w|ii|b|reserves?)\b", normalize(name)))
 
 
@@ -131,7 +136,6 @@ def match_score(a, b):
     for side in ("home", "away"):
         x, y = a[side], b[side]
         score = same_team(x, y)
-        # "Al-Ittihad" = "Al-Ittihad Jeddah", only when both kickoffs are known.
         words = sorted((set(normalize(x).split()), set(normalize(y).split())), key=len)
         if (a["kickoff"] and b["kickoff"] and team_tags(x) == team_tags(y)
                 and len(words[0]) >= 2 and words[0] <= words[1]):
@@ -159,16 +163,24 @@ def write_json(path, data):
 
 def create_session():
     session = requests.Session()
-    retry = Retry(total=3, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504),
-                  allowed_methods=frozenset(["GET", "POST"]), raise_on_status=False)
-    adapter = HTTPAdapter(max_retries=retry, pool_connections=MAX_THREADS,
-                          pool_maxsize=MAX_THREADS)
+    retry = Retry(
+        total=3,
+        backoff_factor=0.5,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset(["GET", "POST"]),
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(
+        max_retries=retry,
+        pool_connections=MAX_THREADS,
+        pool_maxsize=MAX_THREADS,
+    )
     session.mount("https://", adapter)
     session.headers.update(HEADERS)
     return session
 
 
-# ---------------- protobuf wire helpers (for BetPawa) ----------------
+# ---------------- protobuf wire helpers (BetPawa) ----------------
 
 def _read_varint(buf, pos):
     result, shift = 0, 0
@@ -185,7 +197,6 @@ def _read_varint(buf, pos):
 
 
 def parse_proto_fields(buf):
-    """Return [(field_num, wire_type, value), ...] from protobuf wire format."""
     fields = []
     pos, end = 0, len(buf)
     while pos < end:
@@ -196,21 +207,21 @@ def parse_proto_fields(buf):
         field_num, wire_type = tag >> 3, tag & 0x07
         if field_num == 0:
             break
-        if wire_type == 0:  # varint
+        if wire_type == 0:
             val, pos = _read_varint(buf, pos)
             fields.append((field_num, 0, val))
-        elif wire_type == 1:  # 64-bit
+        elif wire_type == 1:
             if pos + 8 > end:
                 break
             fields.append((field_num, 1, buf[pos:pos + 8]))
             pos += 8
-        elif wire_type == 2:  # length-delimited
+        elif wire_type == 2:
             length, pos = _read_varint(buf, pos)
             if pos + length > end:
                 break
             fields.append((field_num, 2, buf[pos:pos + length]))
             pos += length
-        elif wire_type == 5:  # 32-bit
+        elif wire_type == 5:
             if pos + 4 > end:
                 break
             fields.append((field_num, 5, buf[pos:pos + 4]))
@@ -238,26 +249,90 @@ def _as_double(b):
     return d if math.isfinite(d) else None
 
 
-def _extract_outcome(sub_bytes):
-    """Return (label, odd) if sub_bytes is a BetPawa outcome message."""
+def _betpawa_outcome_details(buf, depth=0):
+    """Find (label, odd) inside an OutcomeDetails protobuf message."""
+    if depth > 4 or len(buf) < 4:
+        return None
+    fields = parse_proto_fields(buf)
     label, odd = None, None
-    for fn, wt, val in parse_proto_fields(sub_bytes):
+    for fn, wt, val in fields:
         if wt == 2:
             t = _as_text(val)
-            if t in ("1", "X", "2"):
+            if t in ("1", "X", "2") and fn in (2, 8):
                 label = t
         elif wt == 1:
             d = _as_double(val)
             if d is not None and 1.01 <= d <= 1000:
                 odd = round(d, 4)
-    return (label, odd) if label and odd else None
+    if label and odd:
+        return label, odd
+    for fn, wt, val in fields:
+        if wt == 2 and _as_text(val) is None:
+            res = _betpawa_outcome_details(val, depth + 1)
+            if res:
+                return res
+    return None
+
+
+def _betpawa_collect_outcomes(buf, odds, depth=0):
+    if depth > 8 or len(buf) < 4:
+        return
+    # If this message itself is OutcomeDetails
+    res = _betpawa_outcome_details(buf, depth)
+    if res:
+        odds[res[0]] = res[1]
+        return
+    for fn, wt, val in parse_proto_fields(buf):
+        if wt == 2 and _as_text(val) is None:
+            _betpawa_collect_outcomes(val, odds, depth + 1)
+
+
+def _betpawa_is_1x2_market(buf):
+    for fn, wt, val in parse_proto_fields(buf):
+        if wt == 2:
+            t = _as_text(val)
+            if t and (t == "3743" or "1X2 - FT" in t):
+                return True
+    # unwrap single/multiple nested wrappers
+    for fn, wt, val in parse_proto_fields(buf):
+        if wt == 2 and _as_text(val) is None:
+            if _betpawa_is_1x2_market(val):
+                return True
+    return False
+
+
+def _betpawa_extract_1x2(market_wrapper_buf):
+    """Recursively locate 3743 / 1X2 - FT market and extract 1/X/2 odds."""
+    odds = {}
+
+    def walk(buf, depth=0, inside_1x2=False):
+        if depth > 7 or len(buf) < 4:
+            return
+        fields = parse_proto_fields(buf)
+        is_1x2 = inside_1x2 or _betpawa_is_1x2_market(buf)
+        if is_1x2 and not inside_1x2:
+            # collect outcomes from children of this market message
+            res = _betpawa_outcome_details(buf)
+            if res:
+                odds[res[0]] = res[1]
+            for fn, wt, val in fields:
+                if wt == 2 and _as_text(val) is None:
+                    _betpawa_collect_outcomes(val, odds)
+            return
+        for fn, wt, val in fields:
+            if wt == 2 and _as_text(val) is None:
+                walk(val, depth + 1, inside_1x2)
+
+    walk(market_wrapper_buf)
+    return odds
 
 
 def _walk_betpawa_events(buf, depth=0):
-    if depth > 6 or len(buf) < 8:
+    if depth > 7 or len(buf) < 8:
         return []
     fields = parse_proto_fields(buf)
-    title, kickoff, odds, league_parts = None, None, {}, []
+    title, kickoff, sport, country, league = None, None, "", "", ""
+    market_buffers = []
 
     for fn, wt, val in fields:
         if fn == 2 and wt == 2:
@@ -266,52 +341,44 @@ def _walk_betpawa_events(buf, depth=0):
                 title = t
         elif fn == 6 and wt == 2:
             for kfn, kwt, kval in parse_proto_fields(val):
-                if kwt == 0 and kval > 1e11:
+                if kwt == 0 and kval > 1e8:
                     kickoff = to_epoch(kval)
-                    break
-        elif fn in (10, 12) and wt == 2:
+        elif fn == 6 and wt == 0:
+            kickoff = to_epoch(val)
+        elif fn == 10 and wt == 2:
             for sfn, swt, sval in parse_proto_fields(val):
                 if swt == 2:
                     t = _as_text(sval)
                     if t:
-                        league_parts.append(t)
-        elif fn == 7 and wt == 2:  # market submessage
-            mfields = parse_proto_fields(val)
-            mid, mname, children = None, None, []
-            for mfn, mwt, mval in mfields:
-                if mwt == 2:
-                    t = _as_text(mval)
-                    if mfn == 1 and t:
-                        mid = t
-                    elif mfn == 2 and t:
-                        mname = t
-                    children.append(mval)
-            if mid == "3743" or (mname and "1X2 - FT" in mname):
-                for child in children:
-                    oc = _extract_outcome(child)
-                    if oc:
-                        odds[oc[0]] = oc[1]
-                if not odds:
-                    for child in children:
-                        for gfn, gwt, gval in parse_proto_fields(child):
-                            if gwt == 2:
-                                oc = _extract_outcome(gval)
-                                if oc:
-                                    odds[oc[0]] = oc[1]
+                        sport = t
+        elif fn == 11 and wt == 2:
+            for sfn, swt, sval in parse_proto_fields(val):
+                if swt == 2:
+                    t = _as_text(sval)
+                    if t:
+                        country = t
+        elif fn == 12 and wt == 2:
+            for sfn, swt, sval in parse_proto_fields(val):
+                if swt == 2:
+                    t = _as_text(sval)
+                    if t:
+                        league = t
+        elif fn == 7 and wt == 2:
+            market_buffers.append(val)
 
-    if title and odds:
-        home, away = [p.strip() for p in title.split(" - ", 1)]
-        league = league_parts[-1] if league_parts else ""
-        ev = make_event("BetPawa", league, home, away, "1x2", odds, kickoff)
-        return [ev] if ev else []
+    if title and market_buffers:
+        odds = {}
+        for mbuf in market_buffers:
+            odds.update(_betpawa_extract_1x2(mbuf))
+        if all(odds.get(k) for k in ("1", "X", "2")):
+            home, away = [p.strip() for p in title.split(" - ", 1)]
+            lg = f"{country} - {league}".strip(" -") if (country and league) else (league or country or sport)
+            ev = make_event("BetPawa", lg, home, away, "1x2", odds, kickoff)
+            return [ev] if ev else []
 
     results = []
     for fn, wt, val in fields:
-        if wt == 2 and len(val) >= 20:
-            # Skip pure printable text fields to save work
-            t = _as_text(val)
-            if t is not None:
-                continue
+        if wt == 2 and len(val) >= 16 and _as_text(val) is None:
             results.extend(_walk_betpawa_events(val, depth + 1))
     return results
 
@@ -361,26 +428,66 @@ class BaseBookmaker:
             events = [e for e in self.fetch() if e]
         except Exception as exc:
             error = str(exc)
-        return {"bookmaker": self.name, "events": events, "error": error,
-                "duration": round(time.time() - started, 2)}
+        return {
+            "bookmaker": self.name,
+            "events": events,
+            "error": error,
+            "duration": round(time.time() - started, 2),
+        }
 
 
 class GSB(BaseBookmaker):
     name = "GSB"
     API = "https://gsb.ug/offering/sport/event/getevents"
-    API_HEADERS = {"Accept": "*/*, application/json", "Content-Type": "application/json",
-                   "BrandId": "112", "ChannelId": "4", "Language": "en-US",
-                   "Terminal": "gsb.ug"}
     DAYS = int(env("GSB_DAYS", "7"))
 
+    def __init__(self):
+        super().__init__()
+        self._warmed = False
+
+    def _api_headers(self):
+        return {
+            "User-Agent": USER_AGENT,
+            "Accept": "*/*, application/json",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Content-Type": "application/json",
+            "Origin": "https://gsb.ug",
+            "Referer": "https://gsb.ug/",
+            "BrandId": "112",
+            "ChannelId": "4",
+            "Language": "en-US",
+            "Terminal": "gsb.ug",
+        }
+
     def fetch(self):
+        if not self._warmed:
+            try:
+                self.session.get(
+                    "https://gsb.ug/",
+                    headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
+                    timeout=TIMEOUT,
+                )
+            except Exception:
+                pass
+            self._warmed = True
+
         to_date = (datetime.now(timezone.utc) + timedelta(days=self.DAYS)
                    ).strftime("%Y-%m-%dT00:00:00.000Z")
         events, seen, skip = [], set(), 0
         while skip < 5000:
-            body = self.get_json(self.API, headers=self.API_HEADERS, params={
-                "betTypeIds": "-1", "take": 20, "skip": skip, "statusId": "0",
-                "eventTypeId": "0", "sportTypeIds": "31", "toDate": to_date})
+            body = self.get_json(
+                self.API,
+                headers=self._api_headers(),
+                params={
+                    "betTypeIds": "-1",
+                    "take": 20,
+                    "skip": skip,
+                    "statusId": "0",
+                    "eventTypeId": "0",
+                    "sportTypeIds": "31",
+                    "toDate": to_date,
+                },
+            )
             data = body.get("data") or []
             new = [m for m in data if m.get("id") not in seen]
             if not new:
@@ -410,8 +517,9 @@ class GSB(BaseBookmaker):
                 if market.get("s", 0) != 0:
                     continue
                 odds = {keys.get(str(p.get("n", "")).lower()): p.get("p") for p in prices}
-                events.append(self.event(ev.get("ln"), ev.get("h"), ev.get("a"), code,
-                                         odds, iso_epoch(ev.get("gt"))))
+                events.append(
+                    self.event(ev.get("ln"), ev.get("h"), ev.get("a"), code, odds, iso_epoch(ev.get("gt")))
+                )
         return events
 
 
@@ -422,8 +530,11 @@ class TopBet(BaseBookmaker):
 
     def fetch(self):
         data = self.get_json(f"{self.BASE}categories/sport/S/l?{self.QUERY}")
-        leagues = {c["id"] for c in data.get("categories", [])
-                   if c.get("type") == "LEAGUE" and c.get("count", 0) > 0 and c.get("id")}
+        leagues = {
+            c["id"]
+            for c in data.get("categories", [])
+            if c.get("type") == "LEAGUE" and c.get("count", 0) > 0 and c.get("id")
+        }
         return self.threaded(self.fetch_league, list(leagues))
 
     def fetch_league(self, league_id):
@@ -431,10 +542,13 @@ class TopBet(BaseBookmaker):
         events = []
         for m in data.get("esMatches", []):
             bets = m.get("betMap", {})
-            odds = {k: bets.get(n, {}).get("NULL", {}).get("ov")
-                    for k, n in (("1", "1"), ("X", "2"), ("2", "3"))}
-            events.append(self.event(m.get("leagueName"), m.get("home"), m.get("away"),
-                                     "1x2", odds, m.get("kickOffTime")))
+            odds = {
+                k: bets.get(n, {}).get("NULL", {}).get("ov")
+                for k, n in (("1", "1"), ("X", "2"), ("2", "3"))
+            }
+            events.append(
+                self.event(m.get("leagueName"), m.get("home"), m.get("away"), "1x2", odds, m.get("kickOffTime"))
+            )
         return events
 
 
@@ -445,8 +559,11 @@ class ChampionBet(BaseBookmaker):
 
     def fetch(self):
         data = self.get_json(f"{self.BASE}top/mob?offset=30&{self.QUERY}")
-        matches = [m for m in data.get("esMatches", []) if m.get("id")
-                   and "soccer" in str(m.get("sportToken", "")).lower()]
+        matches = [
+            m
+            for m in data.get("esMatches", [])
+            if m.get("id") and "soccer" in str(m.get("sportToken", "")).lower()
+        ]
         return self.threaded(self.fetch_match, matches)
 
     def fetch_match(self, m):
@@ -457,88 +574,276 @@ class ChampionBet(BaseBookmaker):
                 if isinstance(item, dict) and clean_odd(item.get("ov")):
                     odds[key] = item["ov"]
                     break
-        return [self.event(m.get("leagueName"), m.get("home"), m.get("away"),
-                           "1x2", odds, m.get("kickOffTime"))]
+        return [
+            self.event(m.get("leagueName"), m.get("home"), m.get("away"), "1x2", odds, m.get("kickOffTime"))
+        ]
 
 
 class Bet22(BaseBookmaker):
     name = "22Bet"
-    API = ("https://22bet.ug/service-api/LineFeed/Get1x2_VZip?sports=1&count=1000&lng=en_GB"
-           "&tz=3&country=191&partner=151&gr=525&getEmpty=true&virtualSports=false")
-    PARAMS = None
+    API = "https://22bet.ug/service-api/main-line-feed/v3/games1x2"
+    PARAMS = {
+        "count": "50",
+        "country": "191",
+        "lng": "en_GB",
+        "cfView": "3",
+    }
+    HEADERS = {
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+        "Referer": "https://22bet.ug/",
+    }
 
     def rows(self):
-        return self.get_json(self.API, params=self.PARAMS).get("Value", [])
+        r = self.session.get(self.API, params=self.PARAMS, headers=self.HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        data = r.json()
+        for key in ("Value", "Games", "Events", "Data"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        return data if isinstance(data, list) else []
 
     def fetch(self):
         events = []
         for m in self.rows():
-            prices = {(i.get("T"), i.get("P")): i.get("C") for i in m.get("E", [])}
-            odds = {"1": prices.get((1, None)), "X": prices.get((2, None)),
-                    "2": prices.get((3, None))}
-            events.append(self.event(m.get("L"), m.get("O1"), m.get("O2"),
-                                     "1x2", odds, m.get("S")))
+            prices = {}
+            for i in m.get("E", []) or []:
+                if not isinstance(i, dict):
+                    continue
+                t = str(i.get("T", "")).upper()
+                c = clean_odd(i.get("C"))
+                if not c:
+                    continue
+                if t in ("1", "2", "3"):
+                    key = {"1": "1", "2": "X", "3": "2"}[t]
+                elif t in ("1", "X", "2"):
+                    key = t
+                else:
+                    continue
+                prices[key] = c
+            events.append(
+                self.event(m.get("L"), m.get("O1"), m.get("O2"), "1x2", prices, m.get("S"))
+            )
         return events
 
 
 class Melbet(Bet22):
     name = "Melbet"
-    API = "https://melbet-424658.top/service-api/LineFeed/GetTopGamesStatZip"
-    PARAMS = {"lng": "en", "antisports": "66", "partner": "8"}
+    API = "https://melbet-424658.top/service-api/main-line-feed/v3/games1x2"
+    PARAMS = {
+        "count": "50",
+        "country": "191",
+        "lng": "en_GB",
+        "cfView": "3",
+    }
+    HEADERS = {
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+        "Referer": "https://melbet-424658.top/",
+    }
+    OLD_API = "https://melbet-424658.top/service-api/LineFeed/GetTopGamesStatZip"
+    OLD_PARAMS = {"lng": "en", "antisports": "66", "partner": "8"}
 
     def rows(self):
-        return [m for m in super().rows() if m.get("SI") == 1]
+        try:
+            return super().rows()
+        except Exception:
+            data = self.get_json(self.OLD_API, params=self.OLD_PARAMS)
+            return [m for m in data.get("Value", []) if m.get("SI") == 1]
+
+
+def _bm_text(v):
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        for k in ("en", "name", "title", "value"):
+            if isinstance(v.get(k), str):
+                return v[k]
+    return None
+
+
+def _bm_odds_from_market(m):
+    odds = {}
+    outcomes = m.get("outcomes") or m.get("odds") or m.get("prices") or []
+    if isinstance(outcomes, dict):
+        outcomes = list(outcomes.values())
+    for o in outcomes:
+        if not isinstance(o, dict):
+            continue
+        label = str(o.get("label") or o.get("name") or o.get("code") or o.get("id") or "").strip()
+        price = o.get("odd") or o.get("odds") or o.get("price") or o.get("value") or o.get("decimal")
+        price = clean_odd(price)
+        if label in ("1", "X", "2") and price:
+            odds[label] = price
+        elif label in ("1", "2", "3") and price:
+            odds[{"1": "1", "2": "X", "3": "2"}[label]] = price
+    return odds
 
 
 class Betmaster(BaseBookmaker):
     name = "Betmaster"
+    BASE = env("BETMASTER_BASE", "https://betmaster.com")
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en",
+        "Content-Type": "application/json",
+        "Origin": "https://betmaster.com",
+        "Referer": "https://betmaster.com/",
+        "User-Agent": USER_AGENT,
+    }
 
     def fetch(self):
-        outer = self.post_json(
-            "https://betmasterug.com/Sports.aspx/GetSportMarkets",
-            {
-                "sportid": "1", "countryid": "", "leagueid": "",
-                "isfeatured": 0, "searchteam": 0, "filter": 100,
-            },
-            verify=False,  # Betmaster cert is expired; only bypass for this host
-        )
-        return [
-            self.event(
-                m.get("LeagueName"), m.get("hometeam"), m.get("awayteam"),
-                "1x2",
-                {
-                    "1": m.get("outcomeodd1market1"),
-                    "X": m.get("outcomeodd2market1"),
-                    "2": m.get("outcomeodd3market1"),
-                },
+        try:
+            self.session.get(
+                f"{self.BASE}/api/page_data",
+                params={"page_id": "sport_all"},
+                headers=self.HEADERS,
+                timeout=TIMEOUT,
             )
-            for m in json.loads(outer.get("d", "[]"))
+        except Exception:
+            pass
+        try:
+            self.session.post(
+                f"{self.BASE}/api/feed/sr/markets",
+                json={},
+                headers=self.HEADERS,
+                timeout=TIMEOUT,
+            )
+        except Exception:
+            pass
+
+        now = datetime.now(timezone.utc)
+        start = int((now - timedelta(hours=1)).timestamp())
+        end = int((now + timedelta(days=7)).timestamp())
+        override = env("BETMASTER_EVENTS_URL", "")
+        candidates = [override] if override else [
+            f"{self.BASE}/api/feed/sr/events",
+            f"{self.BASE}/api/feed/sr/schedule",
+            f"{self.BASE}/api/feed/sr/matches",
         ]
+
+        for url in candidates:
+            if not url:
+                continue
+            for method, kw in (
+                ("GET", {"params": {"sport_ids": "1", "market_ids": "1", "start": start, "end": end}}),
+                ("POST", {"json": {"sport_ids": [1], "market_ids": [1], "start": start, "end": end}}),
+            ):
+                try:
+                    r = (
+                        self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT, **kw)
+                        if method == "GET"
+                        else self.session.post(url, headers=self.HEADERS, timeout=TIMEOUT, **kw)
+                    )
+                    if r.status_code != 200:
+                        continue
+                    found = self.parse_generic(r.json())
+                    if found:
+                        return found
+                except Exception:
+                    continue
+        return []
+
+    def parse_generic(self, data):
+        out = []
+        self._walk(data, out, 0)
+        return out
+
+    def _walk(self, obj, out, depth):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse_event(obj)
+            if ev:
+                out.append(ev)
+            for v in obj.values():
+                self._walk(v, out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, depth + 1)
+
+    def _parse_event(self, d):
+        home = away = None
+        for k in ("home", "home_team", "homeTeam", "team1", "localteam", "home_name", "homeName"):
+            if k in d:
+                home = _bm_text(d[k])
+                if home:
+                    break
+        for k in ("away", "away_team", "awayTeam", "team2", "visitorteam", "away_name", "awayName"):
+            if k in d:
+                away = _bm_text(d[k])
+                if away:
+                    break
+        if not home or not away:
+            return None
+
+        kickoff = None
+        for k in ("start_time", "startTime", "kickoff", "start", "start_timestamp", "time"):
+            if k in d:
+                kickoff = to_epoch(d[k])
+                if kickoff:
+                    break
+
+        odds = {}
+        markets = d.get("markets") or d.get("market") or d.get("odds") or {}
+        if isinstance(markets, dict):
+            m1 = markets.get("1")
+            if isinstance(m1, dict):
+                odds = _bm_odds_from_market(m1)
+        elif isinstance(markets, list):
+            for m in markets:
+                if isinstance(m, dict) and str(m.get("id")) == "1":
+                    odds = _bm_odds_from_market(m)
+                    break
+        if not odds:
+            for k in ("1", "X", "2"):
+                if k in d:
+                    odds[k] = d[k]
+        if not odds:
+            return None
+
+        league = d.get("league") or d.get("tournament") or d.get("league_name") or ""
+        return self.event(league, home, away, "1x2", odds, kickoff)
 
 
 class AbaBet(BaseBookmaker):
     name = "AbaBet"
 
     def fetch(self):
-        r = self.session.get("https://www.ababet.ug/soccer/match_result?mobile=1",
-                             timeout=TIMEOUT)
+        r = self.session.get("https://www.ababet.ug/soccer/match_result?mobile=1", timeout=TIMEOUT)
         r.raise_for_status()
         events = []
-        for table in BeautifulSoup(r.text, "html.parser").find_all("table"):
-            rows = [[c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
-                    for tr in table.find_all("tr")]
-            if not rows:
+        soup = BeautifulSoup(r.text, "html.parser")
+        for table in soup.find_all("table"):
+            rows = [
+                [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+                for tr in table.find_all("tr")
+            ]
+            if len(rows) < 2:
                 continue
             headers = [h.lower() for h in rows[0]]
-            if "home" not in headers or "away" not in headers:
-                continue
-            for cells in rows[1:]:
-                if len(cells) < len(headers):
-                    continue
-                row = dict(zip(headers, cells))
-                events.append(self.event(row.get("league"), row["home"], row["away"], "1x2",
-                                         {"1": row.get("1"), "X": row.get("x"),
-                                          "2": row.get("2")}))
+            if "home" in headers and "away" in headers:
+                for cells in rows[1:]:
+                    if len(cells) < len(headers):
+                        continue
+                    row = dict(zip(headers, cells))
+                    ev = self.event(
+                        row.get("league"),
+                        row.get("home"),
+                        row.get("away"),
+                        "1x2",
+                        {"1": row.get("1"), "X": row.get("x"), "2": row.get("2")},
+                    )
+                    if ev:
+                        events.append(ev)
+            else:
+                for cells in rows[1:]:
+                    if len(cells) >= 5:
+                        o1, ox, o2 = clean_odd(cells[-3]), clean_odd(cells[-2]), clean_odd(cells[-1])
+                        if o1 and ox and o2:
+                            ev = self.event("", cells[0], cells[1], "1x2", {"1": o1, "X": ox, "2": o2})
+                            if ev:
+                                events.append(ev)
         return events
 
 
@@ -547,56 +852,114 @@ class Fortebet(BaseBookmaker):
 
     def fetch(self):
         data = self.get_json(
-            "https://desktop.fortebet.ug/api/web/v1/offer/full-prematch-en").get("data", {})
-        teams = data.get("competitors", {})
+            "https://desktop.fortebet.ug/api/web/v1/offer/full-prematch-en"
+        ).get("data", {})
+        teams = data.get("competitors", {}) or {}
+        events_map = data.get("event") or data.get("events") or {}
+        markets_src = data.get("markets", {}) or {}
+
         by_event = {}
-        for m in data.get("markets", {}).values():
-            if str(m.get("marketId")) == "1":
-                by_event.setdefault(str(m.get("eventId")), m)
+        if isinstance(markets_src, dict):
+            for m in markets_src.values():
+                if str(m.get("marketId")) == "1":
+                    by_event.setdefault(str(m.get("eventId")), m)
+        elif isinstance(markets_src, list):
+            for m in markets_src:
+                if isinstance(m, dict) and str(m.get("marketId")) == "1":
+                    by_event.setdefault(str(m.get("eventId")), m)
+
         events = []
-        for event_id, ev in data.get("event", {}).items():
-            comps = ev.get("competitors", [])
+        for event_id, ev in events_map.items():
+            comps = ev.get("competitors", []) or []
             market = by_event.get(str(event_id))
             if len(comps) < 2 or not market:
                 continue
-            prices = sorted((str(o.get("outcomeId")), o.get("odds"))
-                            for o in market.get("odds", {}).values() if isinstance(o, dict))
+
+            def comp_name(c):
+                if isinstance(c, dict):
+                    return c.get("name")
+                return (teams.get(str(c)) or {}).get("name")
+
+            home, away = comp_name(comps[0]), comp_name(comps[1])
+            odds_raw = market.get("odds", {})
+            if isinstance(odds_raw, dict):
+                odds_iter = list(odds_raw.values())
+            else:
+                odds_iter = odds_raw or []
+            prices = sorted(
+                (str(o.get("outcomeId")), clean_odd(o.get("odds")))
+                for o in odds_iter
+                if isinstance(o, dict) and clean_odd(o.get("odds"))
+            )
             if len(prices) != 3:
                 continue
-            events.append(self.event(
-                ev.get("tournamentName"),
-                teams.get(str(comps[0]), {}).get("name"),
-                teams.get(str(comps[1]), {}).get("name"), "1x2",
-                dict(zip(("1", "X", "2"), (p[1] for p in prices)))))
+            events.append(
+                self.event(
+                    ev.get("tournamentName"),
+                    home,
+                    away,
+                    "1x2",
+                    dict(zip(("1", "X", "2"), (p[1] for p in prices))),
+                )
+            )
         return events
 
 
 class SportyBet(BaseBookmaker):
     name = "SportyBet"
-    API = "https://www.sportybet.com/factsCenter/wapConfigurableEventsByOrder"
+    API_OLD = "https://www.sportybet.com/api/ug/factsCenter/wapConfigurableEventsByOrder"
+    API_NEW = "https://www.sportybet.com/api/ug/factsCenter/pcUpcomingEvents"
 
     def fetch(self):
         events, seen = [], set()
-        for page in range(1, 31):
-            data = self.post_json(self.API, {
-                "productId": 3, "sportId": "sr:sport:1", "order": 0, "pageNum": page,
-                "pageSize": 20, "withTwoUpMarket": True, "withOneUpMarket": True})
+        for page in range(1, 21):
+            data = None
+            try:
+                data = self.post_json(
+                    self.API_NEW,
+                    {
+                        "sportId": "sr:sport:1",
+                        "marketId": "1,18",
+                        "pageNum": page,
+                        "pageSize": 20,
+                        "option": 1,
+                    },
+                )
+            except Exception:
+                try:
+                    data = self.post_json(
+                        self.API_OLD,
+                        {
+                            "productId": 3,
+                            "sportId": "sr:sport:1",
+                            "order": 0,
+                            "pageNum": page,
+                            "pageSize": 20,
+                            "withTwoUpMarket": True,
+                            "withOneUpMarket": True,
+                        },
+                    )
+                except Exception:
+                    break
+
+            tournaments = (data.get("data") or {}).get("tournaments") or []
             new = 0
-            for t in data.get("data", {}).get("tournaments", []):
-                for ev in t.get("events", []):
+            for t in tournaments:
+                league_name = t.get("name")
+                for ev in t.get("events", []) or []:
                     key = (ev.get("homeTeamName"), ev.get("awayTeamName"))
                     if key in seen:
                         continue
                     seen.add(key)
                     new += 1
-                    events.extend(self.parse(t.get("name"), ev))
-            if not new:
+                    events.extend(self.parse(league_name, ev))
+            if not tournaments or new == 0:
                 break
         return events
 
     def parse(self, league, ev):
         found = []
-        for m in ev.get("markets", []):
+        for m in ev.get("markets", []) or []:
             market_id = str(m.get("id"))
             if market_id == "1":
                 code, keys = "1x2", {"1": "1", "2": "X", "3": "2"}
@@ -605,49 +968,83 @@ class SportyBet(BaseBookmaker):
             else:
                 continue
             odds = {keys.get(str(o.get("id"))): o.get("odds") for o in m.get("outcomes", [])}
-            found.append(self.event(league, ev.get("homeTeamName"), ev.get("awayTeamName"),
-                                    code, odds, ev.get("estimateStartTime")))
+            found.append(
+                self.event(
+                    league,
+                    ev.get("homeTeamName"),
+                    ev.get("awayTeamName"),
+                    code,
+                    odds,
+                    ev.get("estimateStartTime"),
+                )
+            )
         return found
 
 
 class Betway(BaseBookmaker):
     name = "Betway Uganda"
     BASE = env("BETWAY_BASE", "https://betway.com/g/api/sports/content/")
-    COMMON = {"BrandId": 3, "LanguageId": 1, "TerritoryId": 224, "TerritoryCode": "MT",
-              "ClientTypeId": 1, "JurisdictionId": 2, "ClientIntegratorId": 1}
+    COMMON = {
+        "BrandId": 3,
+        "LanguageId": 1,
+        "TerritoryId": 224,
+        "TerritoryCode": "UG",
+        "ClientTypeId": 1,
+        "JurisdictionId": 2,
+        "ClientIntegratorId": 1,
+    }
 
     def call(self, method, **extra):
         return self.post_json(self.BASE + method, {**self.COMMON, **extra})
 
     def fetch(self):
         up = self.call("getUpcoming", CategoryCName="soccer", PremiumOnly=False)
-        ids = [e["EventId"] for e in up.get("EventSummaries", [])
-               if "esoccer" not in e.get("EventTableKey", "")]
+        ids = [
+            e["EventId"]
+            for e in up.get("EventSummaries", [])
+            if "esoccer" not in e.get("EventTableKey", "")
+        ]
         return self.threaded(self.fetch_chunk, [ids[i:i + 20] for i in range(0, len(ids), 20)])
 
     def fetch_chunk(self, ids):
-        return self.parse(self.call("getEvents", ExternalIds=ids,
-                                    MarketCName="win-draw-win", CategoryCName="soccer"))
+        return self.parse(
+            self.call("getEvents", ExternalIds=ids, MarketCName="win-draw-win", CategoryCName="soccer")
+        )
 
     def parse(self, data):
         markets = {m["Id"]: m for m in data.get("Markets", [])}
         outcomes = {o["Id"]: o for o in data.get("Outcomes", [])}
         events = []
         for ev in data.get("Events", []):
-            market = markets.get(ev.get("FilterMarkets", {}).get("win-draw-win"))
-            if (ev.get("IsVirtual") or ev.get("SubCategoryCName") == "esoccer"
-                    or ev.get("IsSuspended") or not market or market.get("IsSuspended")):
+            fmap = ev.get("FilterMarkets", {}) or {}
+            market = markets.get(fmap.get("win-draw-win")) or next(iter(markets.values()), None)
+            if (
+                ev.get("IsVirtual")
+                or ev.get("SubCategoryCName") == "esoccer"
+                or ev.get("IsSuspended")
+                or not market
+                or market.get("IsSuspended")
+            ):
                 continue
             odds = {}
-            for side, key in (("home", "1"), ("draw", "X"), ("away", "2")):
-                ids = market.get("OutcomeGroups", {}).get(side, {}).get("outcomes", [])
+            groups = market.get("OutcomeGroups", {}) or {}
+            for side, key in (("home", "1"), ("draw", "X"), ("away", "2"), ("1", "1"), ("X", "X"), ("2", "2")):
+                grp = groups.get(side, {})
+                ids = grp.get("outcomes") if isinstance(grp, dict) else None
                 o = outcomes.get(ids[0]) if ids else None
                 if o and o.get("IsActive") and o.get("IsDisplay"):
                     odds[key] = o.get("OddsDecimal")
-            events.append(self.event(
-                f"{ev.get('SubCategoryName', '')} {ev.get('GroupName', '')}",
-                ev.get("HomeTeamName"), ev.get("AwayTeamName"), "1x2", odds,
-                ev.get("Milliseconds")))
+                    break
+            events.append(
+                self.event(
+                    f"{ev.get('SubCategoryName', '')} {ev.get('GroupName', '')}".strip(),
+                    ev.get("HomeTeamName"),
+                    ev.get("AwayTeamName"),
+                    "1x2",
+                    odds,
+                    ev.get("Milliseconds") or ev.get("StartTime"),
+                )
+            )
         return events
 
 
@@ -656,20 +1053,43 @@ class KBet(BaseBookmaker):
     API = "https://kbet.ug/api/v1/events/upcoming"
 
     def fetch(self):
-        return self.parse(self.get_json(
-            self.API, params={"sport": "Football", "hours": 72, "limit": 200}))
+        variants = [
+            {"sport": "football", "hours": 72, "limit": 50},
+            {"sport": "football", "limit": 50},
+            {"sport": "Football", "hours": 24, "limit": 50},
+            {"page": 1},
+        ]
+        for params in variants:
+            try:
+                r = self.session.get(self.API, params=params, timeout=TIMEOUT)
+                if r.status_code != 200:
+                    continue
+                return self.parse(r.json())
+            except Exception:
+                continue
+        raise RuntimeError("KBet 422/params rejected")
 
     def parse(self, data):
+        rows = data if isinstance(data, list) else (data.get("events") or data.get("data") or [])
         events = []
-        for m in data:
-            if m.get("is_live"):
+        for m in rows:
+            if not isinstance(m, dict) or m.get("is_live"):
                 continue
-            odds = {o.get("label"): o.get("value") for o in m.get("odds", [])
-                    if o.get("market_type") == "match-result" and not o.get("suspended")}
-            events.append(self.event(
-                m.get("league"), m.get("home_team", {}).get("name"),
-                m.get("away_team", {}).get("name"), "1x2", odds,
-                iso_epoch(m.get("start_time"), 3)))  # Uganda time, UTC+3
+            odds = {
+                o.get("label"): o.get("value")
+                for o in m.get("odds", []) or []
+                if o.get("market_type") == "match-result" and not o.get("suspended")
+            }
+            events.append(
+                self.event(
+                    m.get("league"),
+                    (m.get("home_team") or {}).get("name") if isinstance(m.get("home_team"), dict) else m.get("home_team"),
+                    (m.get("away_team") or {}).get("name") if isinstance(m.get("away_team"), dict) else m.get("away_team"),
+                    "1x2",
+                    odds,
+                    iso_epoch(m.get("start_time"), 3),
+                )
+            )
         return events
 
 
@@ -684,6 +1104,7 @@ class BetPawa(BaseBookmaker):
         "Content-Type": "application/x-protobuf",
         "X-Pawa-Brand": "betpawa-uganda",
         "X-Pawa-Language": "en",
+        "User-Agent": USER_AGENT,
     }
     MARKET_TYPES = ["3743", "28000810", "28000850"]
 
@@ -721,25 +1142,34 @@ class BetPawa(BaseBookmaker):
                     seen.add(key)
                     events.append(ev)
                     new += 1
-            if new == 0 or len(batch) < take:
+            if new == 0:
                 break
         return events
 
 
-# 1xBet is left out: its old URL was a LIVE feed. ParseBot is not a bookmaker.
-BOOKMAKERS = [GSB(), TopBet(), Bet22(), Betmaster(), ChampionBet(), AbaBet(),
-              Fortebet(), SportyBet(), Melbet(), Betway(), KBet(), BetPawa()]
+BOOKMAKERS = [
+    GSB(),
+    TopBet(),
+    Bet22(),
+    Betmaster(),
+    ChampionBet(),
+    AbaBet(),
+    Fortebet(),
+    SportyBet(),
+    Melbet(),
+    Betway(),
+    KBet(),
+    BetPawa(),
+]
 
 
 # ---------------- arbitrage ----------------
 
 def effective_odd(odd):
-    """What a winning bet really pays after tax on net winnings."""
     return 1 + (odd - 1) * (1 - TAX_RATE)
 
 
 def group_events(events):
-    """Cluster the same fixture across bookmakers: one entry per bookmaker."""
     groups = {}
     for ev in sorted(events, key=lambda e: e["kickoff"] is None):
         candidates = groups.setdefault(ev["market"], [])
@@ -760,8 +1190,10 @@ def group_events(events):
 def build_arb(group):
     market = group[0]["market"]
     outcomes, label = MARKETS[market]
-    best = {o: max(((e["odds"][o], e["bookmaker"]) for e in group), key=lambda x: x[0])
-            for o in outcomes}
+    best = {
+        o: max(((e["odds"][o], e["bookmaker"]) for e in group), key=lambda x: x[0])
+        for o in outcomes
+    }
     if len({book for _, book in best.values()}) < 2:
         return None
     if any(odd > ODD_LIMIT for odd, _ in best.values()):
@@ -770,8 +1202,10 @@ def build_arb(group):
     if not MIN_PROB <= prob < PROB_LIMIT:
         return None
 
-    stakes = {o: int(round(TOTAL_STAKE / effective_odd(odd) / prob / STAKE_STEP) * STAKE_STEP)
-              for o, (odd, _) in best.items()}
+    stakes = {
+        o: int(round(TOTAL_STAKE / effective_odd(odd) / prob / STAKE_STEP) * STAKE_STEP)
+        for o, (odd, _) in best.items()
+    }
     total = sum(stakes.values())
     payouts = {o: round(stakes[o] * effective_odd(odd), 2) for o, (odd, _) in best.items()}
     profit = round((min(payouts.values()) - total) / total * 100, 2) if total else 0
@@ -781,10 +1215,19 @@ def build_arb(group):
     first = group[0]
     used = {book for _, book in best.values()}
     checked = all(e["kickoff"] for e in group if e["bookmaker"] in used)
-    return {"match": f"{first['home']} vs {first['away']}", "league": first["league"],
-            "market": label, "kickoff": first["kickoff"], "kickoff_verified": checked,
-            "profit": profit, "best_odds": best, "stakes": stakes, "payouts": payouts,
-            "total_stake": total, "detected_at": utc_now()}
+    return {
+        "match": f"{first['home']} vs {first['away']}",
+        "league": first["league"],
+        "market": label,
+        "kickoff": first["kickoff"],
+        "kickoff_verified": checked,
+        "profit": profit,
+        "best_odds": best,
+        "stakes": stakes,
+        "payouts": payouts,
+        "total_stake": total,
+        "detected_at": utc_now(),
+    }
 
 
 def find_arbs(events):
@@ -795,15 +1238,24 @@ def find_arbs(events):
 # ---------------- output ----------------
 
 def format_arb(a):
-    when = (datetime.fromtimestamp(a["kickoff"], timezone.utc).strftime("%d %b %H:%M UTC")
-            if a["kickoff"] else "kickoff unknown")
-    lines = ["ARBITRAGE FOUND", a["match"], f"{a['market']} | {a['league']} | {when}",
-             f"Profit after tax: {a['profit']:.2f}% on UGX {a['total_stake']:,}"]
+    when = (
+        datetime.fromtimestamp(a["kickoff"], timezone.utc).strftime("%d %b %H:%M UTC")
+        if a["kickoff"]
+        else "kickoff unknown"
+    )
+    lines = [
+        "ARBITRAGE FOUND",
+        a["match"],
+        f"{a['market']} | {a['league']} | {when}",
+        f"Profit after tax: {a['profit']:.2f}% on UGX {a['total_stake']:,}",
+    ]
     if not a["kickoff_verified"]:
         lines.append("CHECK: kickoff time not verified, confirm it is the same match")
     for o, (odd, book) in a["best_odds"].items():
-        lines.append(f"{o}: {odd:.2f} @ {book} | Stake UGX {a['stakes'][o]:,}"
-                     f" | Returns UGX {a['payouts'][o]:,.0f}")
+        lines.append(
+            f"{o}: {odd:.2f} @ {book} | Stake UGX {a['stakes'][o]:,}"
+            f" | Returns UGX {a['payouts'][o]:,.0f}"
+        )
     return "\n".join(lines)
 
 
@@ -811,9 +1263,11 @@ def send_telegram(message):
     if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
         return
     try:
-        requests.post(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-                      json={"chat_id": TELEGRAM_CHAT_ID, "text": message},
-                      timeout=10).raise_for_status()
+        requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
+            json={"chat_id": TELEGRAM_CHAT_ID, "text": message},
+            timeout=10,
+        ).raise_for_status()
     except requests.RequestException as exc:
         logger.warning("Telegram error: %s", type(exc).__name__)
 
@@ -821,8 +1275,11 @@ def send_telegram(message):
 def write_dashboard(arbs, status):
     cards = "".join(f"<pre>{html.escape(format_arb(a))}</pre>" for a in arbs)
     books = "".join(
-        f"<li>{html.escape(n)}: {html.escape(s)}</li>" for n, s in status["books"].items())
-    atomic_write(HTML_FILE, f"""<!DOCTYPE html>
+        f"<li>{html.escape(n)}: {html.escape(s)}</li>" for n, s in status["books"].items()
+    )
+    atomic_write(
+        HTML_FILE,
+        f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Uganda Arbitrage Scanner</title>
@@ -831,7 +1288,8 @@ pre{{background:#111821;border:1px solid #24303d;border-radius:12px;padding:14px
 </head><body><h1>Uganda Arbitrage Scanner</h1>
 <p>Last scan: {status['finished_at']} | Events: {status['events']} | Arbs: {len(arbs)}</p>
 {cards or '<p>No valid arbitrage in this scan.</p>'}
-<h3>Bookmakers</h3><ul>{books}</ul></body></html>""")
+<h3>Bookmakers</h3><ul>{books}</ul></body></html>""",
+    )
 
 
 def save_history(arbs):
@@ -868,8 +1326,14 @@ def scan_once():
 
     events = [e for e in events if not e["kickoff"] or e["kickoff"] > time.time()]
     arbs = find_arbs(events)
-    status = {"status": "complete", "finished_at": utc_now(), "events": len(events),
-              "arbs": len(arbs), "duration": round(time.time() - started, 2), "books": books}
+    status = {
+        "status": "complete",
+        "finished_at": utc_now(),
+        "events": len(events),
+        "arbs": len(arbs),
+        "duration": round(time.time() - started, 2),
+        "books": books,
+    }
     write_json(EVENTS_FILE, events)
     write_json(ARBS_FILE, arbs)
     write_json(STATUS_FILE, status)
