@@ -455,6 +455,14 @@ class GSB(BaseBookmaker):
     API = "https://gsb.ug/offering/sport/event/getevents"
     DAYS = int(env("GSB_DAYS", "14"))
 
+    def __init__(self):
+        super().__init__()
+        self.session.headers.update({
+            "Origin": "https://gsb.ug",
+            "Referer": "https://gsb.ug/",
+            "User-Agent": USER_AGENT,
+        })
+
     def _headers(self):
         return {
             "User-Agent": USER_AGENT,
@@ -470,6 +478,15 @@ class GSB(BaseBookmaker):
         }
 
     def fetch(self):
+        # Warm-up to pass Cloudflare/bot checks
+        try:
+            self.session.get("https://gsb.ug/", headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            }, timeout=TIMEOUT)
+        except Exception:
+            pass
+
         to_date = (datetime.now(timezone.utc) + timedelta(days=self.DAYS)).strftime("%Y-%m-%dT00:00:00.000Z")
         events, seen, skip = [], set(), 0
         while skip < 20000:
@@ -614,16 +631,32 @@ class ChampionBet(BaseBookmaker):
 
 class Bet22(BaseBookmaker):
     name = "22Bet"
-    API = "https://22bet.ug/service-api/main-line-feed/v3/games1x2"
-    PARAMS = {"count": "100", "country": "191", "lng": "en_GB", "cfView": "3"}
-    HEADERS = {"Accept": "application/json", "User-Agent": USER_AGENT, "Referer": "https://22bet.ug/"}
+    BASE = "https://22bet.ug/service-api"
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Accept-Language": "en-GB,en;q=0.9",
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://22bet.ug/",
+    }
+    PARAMS = {
+        "cfView": "3",
+        "count": "50",
+        "country": "191",
+        "fcountry": "191",
+        "gr": "525",
+        "lng": "en_GB",
+        "ref": "151",
+    }
 
-    def fetch(self):
+    def _fetch_feed(self, feed):
+        url = f"{self.BASE}/{feed}/v3/games1x2"
         events = []
         for page in range(1, 21):
-            params = dict(self.PARAMS, page=str(page))
+            params = dict(self.PARAMS)
+            params["page"] = str(page)
             try:
-                r = self.session.get(self.API, params=params, headers=self.HEADERS, timeout=TIMEOUT)
+                r = self.session.get(url, params=params, headers=self.HEADERS, timeout=TIMEOUT)
                 if r.status_code != 200:
                     break
                 data = r.json()
@@ -650,12 +683,23 @@ class Bet22(BaseBookmaker):
                     events.append(ev)
         return events
 
+    def fetch(self):
+        events = self._fetch_feed("main-line-feed")
+        if not events:
+            events = self._fetch_feed("main-live-feed")
+        return events
+
 
 class Melbet(Bet22):
     name = "Melbet"
-    API = "https://melbet-424658.top/service-api/main-line-feed/v3/games1x2"
-    HEADERS = {"Accept": "application/json", "User-Agent": USER_AGENT,
-               "Referer": "https://melbet-424658.top/"}
+    BASE = "https://melbet-424658.top/service-api"
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Accept-Language": "en-GB,en;q=0.9",
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://melbet-424658.top/",
+    }
 
 
 class Betmaster(BaseBookmaker):
@@ -801,6 +845,12 @@ class Fortebet(BaseBookmaker):
                 return c.get("name") if isinstance(c, dict) else (teams.get(str(c)) or {}).get("name")
             home, away = cname(comps[0]), cname(comps[1])
             league = ev.get("tournamentName") or ""
+            kickoff = None
+            for k in ("startTime", "start_time", "kickoff", "date", "startDate", "matchDate"):
+                if k in ev:
+                    kickoff = to_epoch(ev[k]) or iso_epoch(ev[k], 3)
+                    if kickoff:
+                        break
             for m in by_event.get(str(eid), []):
                 odds_raw = m.get("odds", {})
                 items = list(odds_raw.values()) if isinstance(odds_raw, dict) else odds_raw or []
@@ -815,7 +865,7 @@ class Fortebet(BaseBookmaker):
                 if len(odds) < 2:
                     continue
                 mc = canonical_market(str(m.get("marketName", "")), str(m.get("marketId"))) or f"raw:market_{m.get('marketId')}"
-                evt = self.event(league, home, away, mc, odds)
+                evt = self.event(league, home, away, mc, odds, kickoff)
                 if evt:
                     events.append(evt)
         return events
