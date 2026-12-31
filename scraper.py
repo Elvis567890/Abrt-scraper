@@ -36,8 +36,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(
 logger = logging.getLogger("arb-scanner")
 
 USER_AGENT = (
-    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+    "Mozilla/5.0 (Linux; Android 14; TECNO BG6m Build/UP1A.231005.007; wv) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 "
+    "Chrome/159.0.8154.107 Mobile Safari/537.36"
 )
 
 HEADERS = {
@@ -70,7 +71,6 @@ def clean_odd(value):
 
 
 def to_epoch(value):
-    """Kickoff as UTC seconds. Accepts seconds or milliseconds."""
     try:
         ts = float(value)
     except (TypeError, ValueError):
@@ -180,7 +180,7 @@ def create_session():
     return session
 
 
-# ---------------- protobuf wire helpers (BetPawa) ----------------
+# ---------------- protobuf wire helpers ----------------
 
 def _read_varint(buf, pos):
     result, shift = 0, 0
@@ -196,7 +196,7 @@ def _read_varint(buf, pos):
     raise ValueError("truncated varint")
 
 
-def parse_proto_fields(buf):
+def _parse_proto_fields(buf):
     fields = []
     pos, end = 0, len(buf)
     while pos < end:
@@ -204,34 +204,34 @@ def parse_proto_fields(buf):
             tag, pos = _read_varint(buf, pos)
         except ValueError:
             break
-        field_num, wire_type = tag >> 3, tag & 0x07
-        if field_num == 0:
+        fn, wt = tag >> 3, tag & 0x07
+        if fn == 0:
             break
-        if wire_type == 0:
+        if wt == 0:
             val, pos = _read_varint(buf, pos)
-            fields.append((field_num, 0, val))
-        elif wire_type == 1:
+            fields.append((fn, 0, val))
+        elif wt == 1:
             if pos + 8 > end:
                 break
-            fields.append((field_num, 1, buf[pos:pos + 8]))
+            fields.append((fn, 1, buf[pos:pos + 8]))
             pos += 8
-        elif wire_type == 2:
+        elif wt == 2:
             length, pos = _read_varint(buf, pos)
             if pos + length > end:
                 break
-            fields.append((field_num, 2, buf[pos:pos + length]))
+            fields.append((fn, 2, buf[pos:pos + length]))
             pos += length
-        elif wire_type == 5:
+        elif wt == 5:
             if pos + 4 > end:
                 break
-            fields.append((field_num, 5, buf[pos:pos + 4]))
+            fields.append((fn, 5, buf[pos:pos + 4]))
             pos += 4
         else:
             break
     return fields
 
 
-def _as_text(b):
+def _proto_text(b):
     try:
         s = b.decode("utf-8")
     except UnicodeDecodeError:
@@ -241,7 +241,7 @@ def _as_text(b):
     return None
 
 
-def _as_double(b):
+def _proto_double(b):
     try:
         d = struct.unpack("<d", b)[0]
     except struct.error:
@@ -249,137 +249,338 @@ def _as_double(b):
     return d if math.isfinite(d) else None
 
 
-def _betpawa_outcome_details(buf, depth=0):
-    """Find (label, odd) inside an OutcomeDetails protobuf message."""
-    if depth > 4 or len(buf) < 4:
-        return None
-    fields = parse_proto_fields(buf)
+# ---------------- BetPawa protobuf decoder ----------------
+
+def _parse_outcome(buf):
     label, odd = None, None
-    for fn, wt, val in fields:
-        if wt == 2:
-            t = _as_text(val)
-            if t in ("1", "X", "2") and fn in (2, 8):
+    for fn, wt, val in _parse_proto_fields(buf):
+        if fn == 2 and wt == 2:
+            t = _proto_text(val)
+            if t in ("1", "X", "2"):
                 label = t
-        elif wt == 1:
-            d = _as_double(val)
+        elif fn == 8 and wt == 1:
+            d = _proto_double(val)
             if d is not None and 1.01 <= d <= 1000:
                 odd = round(d, 4)
-    if label and odd:
-        return label, odd
+    if not label:
+        for fn, wt, val in _parse_proto_fields(buf):
+            if wt == 2:
+                t = _proto_text(val)
+                if t in ("1", "X", "2"):
+                    label = t
+                    break
+    if not odd:
+        for fn, wt, val in _parse_proto_fields(buf):
+            if wt == 1:
+                d = _proto_double(val)
+                if d is not None and 1.01 <= d <= 1000:
+                    odd = round(d, 4)
+                    break
+    return (label, odd) if label and odd else None
+
+
+def _parse_market(buf):
+    market_id, market_name = None, None
+    odds = {}
+    outcomes_bufs = []
+
+    for fn, wt, val in _parse_proto_fields(buf):
+        if fn == 1 and wt == 2:
+            t = _proto_text(val)
+            if t:
+                market_id = t
+        elif fn == 2 and wt == 2:
+            t = _proto_text(val)
+            if t:
+                market_name = t
+        elif fn == 4 and wt == 2:
+            outcomes_bufs.append(val)
+
+    for ob in outcomes_bufs:
+        oc = _parse_outcome(ob)
+        if oc:
+            odds[oc[0]] = oc[1]
+
+    if not odds:
+        for fn, wt, val in _parse_proto_fields(buf):
+            if wt == 2 and _proto_text(val) is None:
+                oc = _parse_outcome(val)
+                if oc:
+                    odds[oc[0]] = oc[1]
+
+    return market_id, market_name, odds
+
+
+def _parse_betpawa_event(buf):
+    home = away = None
+    kickoff = None
+    league = country = sport = ""
+    markets = []
+
+    for fn, wt, val in _parse_proto_fields(buf):
+        if fn == 2 and wt == 2:
+            teams = []
+            for tfn, twt, tval in _parse_proto_fields(val):
+                if twt == 2:
+                    name = None
+                    for pfn, pwt, pval in _parse_proto_fields(tval):
+                        if pfn == 2 and pwt == 2:
+                            name = _proto_text(pval)
+                    if name:
+                        teams.append(name)
+            if len(teams) >= 2:
+                home, away = teams[0], teams[1]
+        elif fn == 3 and wt == 0:
+            kickoff = to_epoch(val)
+        elif fn == 3 and wt == 2:
+            for kfn, kwt, kval in _parse_proto_fields(val):
+                if kwt == 0 and kval > 1e8:
+                    kickoff = to_epoch(kval)
+        elif fn == 4 and wt == 2:
+            for lfn, lwt, lval in _parse_proto_fields(val):
+                if lwt == 2:
+                    t = _proto_text(lval)
+                    if t:
+                        league = t
+        elif fn == 5 and wt == 2:
+            for cfn, cwt, cval in _parse_proto_fields(val):
+                if cwt == 2:
+                    t = _proto_text(cval)
+                    if t:
+                        country = t
+        elif fn == 6 and wt == 2:
+            for sfn, swt, sval in _parse_proto_fields(val):
+                if swt == 2:
+                    t = _proto_text(sval)
+                    if t:
+                        sport = t
+        elif fn == 7 and wt == 2:
+            markets.append(val)
+
+    if not (home and away):
+        return None
+
+    odds_1x2 = {}
+    for mbuf in markets:
+        mid, mname, odds = _parse_market(mbuf)
+        if not odds:
+            continue
+        if mid == "3743" or (mname and "1X2 - FT" in mname):
+            odds_1x2.update(odds)
+
+    if not odds_1x2:
+        return None
+
+    lg = f"{country} - {league}".strip(" -") if (country and league) else (league or country or sport)
+    return make_event("BetPawa", lg, home, away, "1x2", odds_1x2, kickoff)
+
+
+def _walk_betpawa_events(buf, depth=0):
+    if depth > 8 or len(buf) < 12:
+        return []
+    ev = _parse_betpawa_event(buf)
+    if ev:
+        return [ev]
+
+    results = []
+    for fn, wt, val in _parse_proto_fields(buf):
+        if wt == 2 and len(val) >= 12 and _proto_text(val) is None:
+            results.extend(_walk_betpawa_events(val, depth + 1))
+    return results
+
+
+# ---------------- SportFeed protobuf decoder ----------------
+
+def _sf_read_varint(buf, pos):
+    result, shift = 0, 0
+    while pos < len(buf):
+        b = buf[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return result, pos
+        shift += 7
+        if shift > 70:
+            break
+    raise ValueError("truncated varint")
+
+
+def _sf_parse_fields(buf):
+    fields = []
+    pos, end = 0, len(buf)
+    while pos < end:
+        try:
+            tag, pos = _sf_read_varint(buf, pos)
+        except ValueError:
+            break
+        fn, wt = tag >> 3, tag & 0x07
+        if fn == 0:
+            break
+        if wt == 0:
+            val, pos = _sf_read_varint(buf, pos)
+            fields.append((fn, 0, val))
+        elif wt == 1:
+            if pos + 8 > end:
+                break
+            fields.append((fn, 1, buf[pos:pos + 8]))
+            pos += 8
+        elif wt == 2:
+            length, pos = _sf_read_varint(buf, pos)
+            if pos + length > end:
+                break
+            fields.append((fn, 2, buf[pos:pos + length]))
+            pos += length
+        elif wt == 5:
+            if pos + 4 > end:
+                break
+            fields.append((fn, 5, buf[pos:pos + 4]))
+            pos += 4
+        else:
+            break
+    return fields
+
+
+def _sf_text(b):
+    try:
+        s = b.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if s and all(ch.isprintable() or ch in "\t\r\n" for ch in s):
+        return s
+    return None
+
+
+def _sf_double(b):
+    try:
+        d = struct.unpack("<d", b)[0]
+    except struct.error:
+        return None
+    return d if math.isfinite(d) else None
+
+
+def _sf_extract_result(odds_map, buf):
+    """Walk a SportFeed market block for Result (Win1/X/Win2) odds."""
+    for fn, wt, val in _sf_parse_fields(buf):
+        if wt == 2:
+            t = _sf_text(val)
+            if t:
+                if t in ("Win1", "X", "Win2"):
+                    odds_map[t] = None
+            else:
+                _sf_extract_result(odds_map, val)
+        elif wt == 1:
+            d = _sf_double(val)
+            if d is not None and 1.01 <= d <= 1000:
+                # If this block already had a label, we'd set it, but since
+                # labels and doubles are siblings, we scan at parent level.
+                pass
+
+
+def _sf_find_result_block(buf, depth=0):
+    """Find a market block containing Result/Win1/X/Win2."""
+    if depth > 5:
+        return None
+    fields = _sf_parse_fields(buf)
     for fn, wt, val in fields:
-        if wt == 2 and _as_text(val) is None:
-            res = _betpawa_outcome_details(val, depth + 1)
-            if res:
+        if wt == 2:
+            t = _sf_text(val)
+            if t and t in ("Result", "Win1", "X", "Win2"):
+                return buf
+    for fn, wt, val in fields:
+        if wt == 2 and _sf_text(val) is None:
+            res = _sf_find_result_block(val, depth + 1)
+            if res is not None:
                 return res
     return None
 
 
-def _betpawa_collect_outcomes(buf, odds, depth=0):
-    if depth > 8 or len(buf) < 4:
-        return
-    # If this message itself is OutcomeDetails
-    res = _betpawa_outcome_details(buf, depth)
-    if res:
-        odds[res[0]] = res[1]
-        return
-    for fn, wt, val in parse_proto_fields(buf):
-        if wt == 2 and _as_text(val) is None:
-            _betpawa_collect_outcomes(val, odds, depth + 1)
-
-
-def _betpawa_is_1x2_market(buf):
-    for fn, wt, val in parse_proto_fields(buf):
+def _sf_parse_outcome(buf):
+    """Parse one SportFeed outcome: label (text) + odds (double)."""
+    label, odds_val = None, None
+    for fn, wt, val in _sf_parse_fields(buf):
         if wt == 2:
-            t = _as_text(val)
-            if t and (t == "3743" or "1X2 - FT" in t):
-                return True
-    # unwrap single/multiple nested wrappers
-    for fn, wt, val in parse_proto_fields(buf):
-        if wt == 2 and _as_text(val) is None:
-            if _betpawa_is_1x2_market(val):
-                return True
-    return False
+            t = _sf_text(val)
+            if t in ("Win1", "X", "Win2"):
+                label = t
+        elif wt == 1:
+            d = _sf_double(val)
+            if d is not None and 1.01 <= d <= 1000:
+                odds_val = round(d, 4)
+    return (label, odds_val) if label and odds_val else None
 
 
-def _betpawa_extract_1x2(market_wrapper_buf):
-    """Recursively locate 3743 / 1X2 - FT market and extract 1/X/2 odds."""
+def _sf_parse_result_market(buf):
+    """Extract Win1/X/Win2 odds from a Result market message."""
     odds = {}
-
-    def walk(buf, depth=0, inside_1x2=False):
-        if depth > 7 or len(buf) < 4:
-            return
-        fields = parse_proto_fields(buf)
-        is_1x2 = inside_1x2 or _betpawa_is_1x2_market(buf)
-        if is_1x2 and not inside_1x2:
-            # collect outcomes from children of this market message
-            res = _betpawa_outcome_details(buf)
-            if res:
-                odds[res[0]] = res[1]
-            for fn, wt, val in fields:
-                if wt == 2 and _as_text(val) is None:
-                    _betpawa_collect_outcomes(val, odds)
-            return
-        for fn, wt, val in fields:
-            if wt == 2 and _as_text(val) is None:
-                walk(val, depth + 1, inside_1x2)
-
-    walk(market_wrapper_buf)
+    for fn, wt, val in _sf_parse_fields(buf):
+        if wt == 2 and _sf_text(val) is None:
+            oc = _sf_parse_outcome(val)
+            if oc:
+                odds[oc[0]] = oc[1]
     return odds
 
 
-def _walk_betpawa_events(buf, depth=0):
-    if depth > 7 or len(buf) < 8:
-        return []
-    fields = parse_proto_fields(buf)
-    title, kickoff, sport, country, league = None, None, "", "", ""
-    market_buffers = []
+def _parse_sportfeed_event(buf):
+    """Parse one SportFeed match message (Brighton - Manchester Utd etc)."""
+    name = None
+    home = away = None
+    kickoff = None
 
-    for fn, wt, val in fields:
+    for fn, wt, val in _sf_parse_fields(buf):
         if fn == 2 and wt == 2:
-            t = _as_text(val)
-            if t and " - " in t and title is None:
-                title = t
-        elif fn == 6 and wt == 2:
-            for kfn, kwt, kval in parse_proto_fields(val):
-                if kwt == 0 and kval > 1e8:
-                    kickoff = to_epoch(kval)
+            t = _sf_text(val)
+            if t and " - " in t and name is None:
+                name = t
+        elif fn == 3 and wt == 2:
+            t = _sf_text(val)
+            if t and t != name:
+                if home is None:
+                    home = t
+                elif away is None:
+                    away = t
         elif fn == 6 and wt == 0:
             kickoff = to_epoch(val)
-        elif fn == 10 and wt == 2:
-            for sfn, swt, sval in parse_proto_fields(val):
-                if swt == 2:
-                    t = _as_text(sval)
-                    if t:
-                        sport = t
-        elif fn == 11 and wt == 2:
-            for sfn, swt, sval in parse_proto_fields(val):
-                if swt == 2:
-                    t = _as_text(sval)
-                    if t:
-                        country = t
-        elif fn == 12 and wt == 2:
-            for sfn, swt, sval in parse_proto_fields(val):
-                if swt == 2:
-                    t = _as_text(sval)
-                    if t:
-                        league = t
-        elif fn == 7 and wt == 2:
-            market_buffers.append(val)
 
-    if title and market_buffers:
-        odds = {}
-        for mbuf in market_buffers:
-            odds.update(_betpawa_extract_1x2(mbuf))
-        if all(odds.get(k) for k in ("1", "X", "2")):
-            home, away = [p.strip() for p in title.split(" - ", 1)]
-            lg = f"{country} - {league}".strip(" -") if (country and league) else (league or country or sport)
-            ev = make_event("BetPawa", lg, home, away, "1x2", odds, kickoff)
-            return [ev] if ev else []
+    if name and (not home or not away):
+        parts = name.split(" - ", 1)
+        if len(parts) == 2:
+            home, away = parts[0].strip(), parts[1].strip()
+
+    if not home or not away:
+        return None
+
+    odds = {}
+    for fn, wt, val in _sf_parse_fields(buf):
+        if wt == 2 and _sf_text(val) is None:
+            # nested result market
+            sub = _sf_parse_fields(val)
+            has_result = any(_sf_text(v) == "Result" for _, w, v in sub if w == 2)
+            if has_result:
+                r = _sf_parse_result_market(val)
+                for k, v in r.items():
+                    if k == "Win1":
+                        odds["1"] = v
+                    elif k == "X":
+                        odds["X"] = v
+                    elif k == "Win2":
+                        odds["2"] = v
+
+    if not odds:
+        return None
+    return make_event("SportFeed", "England", home, away, "1x2", odds, kickoff)
+
+
+def _walk_sportfeed_events(buf, depth=0):
+    if depth > 7 or len(buf) < 20:
+        return []
+    ev = _parse_sportfeed_event(buf)
+    if ev:
+        return [ev]
 
     results = []
-    for fn, wt, val in fields:
-        if wt == 2 and len(val) >= 16 and _as_text(val) is None:
-            results.extend(_walk_betpawa_events(val, depth + 1))
+    for fn, wt, val in _sf_parse_fields(buf):
+        if wt == 2 and len(val) >= 20 and _sf_text(val) is None:
+            results.extend(_walk_sportfeed_events(val, depth + 1))
     return results
 
 
@@ -441,10 +642,6 @@ class GSB(BaseBookmaker):
     API = "https://gsb.ug/offering/sport/event/getevents"
     DAYS = int(env("GSB_DAYS", "7"))
 
-    def __init__(self):
-        super().__init__()
-        self._warmed = False
-
     def _api_headers(self):
         return {
             "User-Agent": USER_AGENT,
@@ -453,24 +650,13 @@ class GSB(BaseBookmaker):
             "Content-Type": "application/json",
             "Origin": "https://gsb.ug",
             "Referer": "https://gsb.ug/",
-            "BrandId": "112",
             "ChannelId": "4",
             "Language": "en-US",
+            "BrandId": "112",
             "Terminal": "gsb.ug",
         }
 
     def fetch(self):
-        if not self._warmed:
-            try:
-                self.session.get(
-                    "https://gsb.ug/",
-                    headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"},
-                    timeout=TIMEOUT,
-                )
-            except Exception:
-                pass
-            self._warmed = True
-
         to_date = (datetime.now(timezone.utc) + timedelta(days=self.DAYS)
                    ).strftime("%Y-%m-%dT00:00:00.000Z")
         events, seen, skip = [], set(), 0
@@ -481,11 +667,11 @@ class GSB(BaseBookmaker):
                 params={
                     "betTypeIds": "-1",
                     "take": 20,
-                    "skip": skip,
                     "statusId": "0",
                     "eventTypeId": "0",
-                    "sportTypeIds": "31",
                     "toDate": to_date,
+                    "skip": skip,
+                    "sportTypeIds": "31",
                 },
             )
             data = body.get("data") or []
@@ -555,19 +741,39 @@ class TopBet(BaseBookmaker):
 class ChampionBet(BaseBookmaker):
     name = "ChampionBet"
     BASE = "https://www.championbet.ug/restapi/offer/en/"
-    QUERY = "annex=13&mobileVersion=2.47.4.3&locale=en"
+    SPORTS_API = "https://www.championbet.ug/restapi/translate/en/sports"
+    QUERY = "mobileVersion=2.47.4.19&locale=en"
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "User-Agent": USER_AGENT,
+        "Referer": "https://www.championbet.ug/mob/",
+    }
 
     def fetch(self):
-        data = self.get_json(f"{self.BASE}top/mob?offset=30&{self.QUERY}")
+        try:
+            sports = self.get_json(f"{self.SPORTS_API}?{self.QUERY}", headers=self.HEADERS)
+            if not any(s.get("sportTypeCode") == "S" and s.get("active") for s in sports):
+                return []
+        except Exception:
+            pass
+
+        data = self.get_json(f"{self.BASE}top/mob?offset=30&{self.QUERY}", headers=self.HEADERS)
         matches = [
             m
             for m in data.get("esMatches", [])
-            if m.get("id") and "soccer" in str(m.get("sportToken", "")).lower()
+            if m.get("id")
+            and str(m.get("sportToken", m.get("sport", ""))).upper().startswith("S")
+            and not m.get("live", False)
         ]
         return self.threaded(self.fetch_match, matches)
 
     def fetch_match(self, m):
-        bets = self.get_json(f"{self.BASE}match/{m['id']}?{self.QUERY}").get("betMap", {})
+        detail = self.get_json(f"{self.BASE}match/{m['id']}?{self.QUERY}", headers=self.HEADERS)
+        if detail.get("sport") and str(detail.get("sport")).upper() != "S":
+            return []
+        if detail.get("live"):
+            return []
+        bets = detail.get("betMap", {}) or {}
         odds = {}
         for key, code in (("1", "1"), ("X", "2"), ("2", "3")):
             for item in (bets.get(code) or {}).values():
@@ -575,7 +781,14 @@ class ChampionBet(BaseBookmaker):
                     odds[key] = item["ov"]
                     break
         return [
-            self.event(m.get("leagueName"), m.get("home"), m.get("away"), "1x2", odds, m.get("kickOffTime"))
+            self.event(
+                m.get("leagueName") or detail.get("leagueName"),
+                m.get("home") or detail.get("home"),
+                m.get("away") or detail.get("away"),
+                "1x2",
+                odds,
+                m.get("kickOffTime") or detail.get("kickOffTime"),
+            )
         ]
 
 
@@ -1095,7 +1308,9 @@ class KBet(BaseBookmaker):
 
 class BetPawa(BaseBookmaker):
     name = "BetPawa"
-    API = "https://www.betpawa.ug/api/sportsbook/v4/events/lists/by-queries"
+    API_COMBO = "https://www.betpawa.ug/api/sportsbook/v1/combo-cards/list"
+    API_V4 = "https://www.betpawa.ug/api/sportsbook/v4/events/lists/by-queries"
+
     API_HEADERS = {
         "Accept": "application/x-protobuf",
         "deviceType": "smart_phone",
@@ -1106,12 +1321,53 @@ class BetPawa(BaseBookmaker):
         "X-Pawa-Language": "en",
         "User-Agent": USER_AGENT,
     }
-    MARKET_TYPES = ["3743", "28000810", "28000850"]
 
     def fetch(self):
+        events = []
+        try:
+            events = self.fetch_combo_cards()
+        except Exception as exc:
+            logger.warning("BetPawa combo-cards failed: %s", exc)
+        if not events:
+            try:
+                events = self.fetch_v4()
+            except Exception as exc:
+                logger.warning("BetPawa v4 fallback failed: %s", exc)
+        return events
+
+    def fetch_combo_cards(self):
+        events, seen = [], set()
+        take = 16
+        max_pages = int(env("BETPAWA_MAX_PAGES", "25"))
+        for page in range(max_pages):
+            params = {"take": take}
+            if page > 0:
+                params["skip"] = page * take
+            headers = {**self.API_HEADERS, "traceId": str(uuid.uuid4())}
+            r = self.session.get(
+                self.API_COMBO,
+                params=params,
+                headers=headers,
+                timeout=TIMEOUT,
+            )
+            r.raise_for_status()
+            batch = _walk_betpawa_events(r.content)
+            new = 0
+            for ev in batch:
+                key = (normalize(ev["home"]), normalize(ev["away"]), ev["kickoff"])
+                if key not in seen:
+                    seen.add(key)
+                    events.append(ev)
+                    new += 1
+            if new == 0 or len(batch) < take:
+                break
+        return events
+
+    def fetch_v4(self):
         events, seen = [], set()
         take = 20
         max_pages = int(env("BETPAWA_MAX_PAGES", "25"))
+        market_types = ["3743", "28000810", "28000850"]
         for page in range(max_pages):
             payload = {
                 "queries": [{
@@ -1121,14 +1377,14 @@ class BetPawa(BaseBookmaker):
                         "zones": {},
                         "hasOdds": True,
                     },
-                    "view": {"marketTypes": self.MARKET_TYPES},
+                    "view": {"marketTypes": market_types},
                     "skip": page * take,
                     "take": take,
                 }]
             }
             headers = {**self.API_HEADERS, "traceId": str(uuid.uuid4())}
             r = self.session.get(
-                self.API,
+                self.API_V4,
                 params={"q": json.dumps(payload, separators=(",", ":"))},
                 headers=headers,
                 timeout=TIMEOUT,
@@ -1147,6 +1403,197 @@ class BetPawa(BaseBookmaker):
         return events
 
 
+class Betika(BaseBookmaker):
+    name = "Betika"
+    API = "https://api-ug.betika.com/v1/uo/matches"
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "User-Agent": USER_AGENT,
+        "Referer": "https://www.betika.com/en-ug/",
+    }
+
+    def fetch(self):
+        events, seen = [], set()
+        limit = 50
+        max_pages = int(env("BETIKA_MAX_PAGES", "10"))
+        for page in range(1, max_pages + 1):
+            params = {
+                "page": page,
+                "limit": limit,
+                "tab": "",
+                "sub_type_id": "1,186,340",
+                "sport_id": "3",
+                "sort_id": "1",
+                "period_id": "-1",
+                "esports": "false",
+            }
+            r = self.session.get(self.API, params=params, headers=self.HEADERS, timeout=TIMEOUT)
+            r.raise_for_status()
+            data = r.json()
+            rows = data.get("data") or []
+            if not rows:
+                break
+            new = 0
+            for m in rows:
+                if m.get("is_esport") or m.get("is_srl"):
+                    continue
+                home = m.get("home_team")
+                away = m.get("away_team")
+                if not home or not away:
+                    continue
+                key = (normalize(home), normalize(away), m.get("start_time"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                new += 1
+
+                odds = {}
+                for market in m.get("odds") or []:
+                    if str(market.get("sub_type_id")) == "1" or str(market.get("name", "")).upper() == "1X2":
+                        for o in market.get("odds") or []:
+                            display = str(o.get("display", "")).strip().upper()
+                            val = clean_odd(o.get("odd_value"))
+                            if not val:
+                                continue
+                            if display in ("1", "X", "2"):
+                                odds[display] = val
+                            elif str(o.get("outcome_id")) == "1":
+                                odds["1"] = val
+                            elif str(o.get("outcome_id")) == "2":
+                                odds["X"] = val
+                            elif str(o.get("outcome_id")) == "3":
+                                odds["2"] = val
+
+                if not all(odds.get(k) for k in ("1", "X", "2")):
+                    odds = {
+                        "1": clean_odd(m.get("home_odd")),
+                        "X": clean_odd(m.get("neutral_odd")),
+                        "2": clean_odd(m.get("away_odd")),
+                    }
+
+                kickoff = iso_epoch(m.get("start_time"), 3)
+                league_parts = [p for p in (m.get("category"), m.get("competition_name")) if p]
+                league = " - ".join(league_parts) if league_parts else ""
+
+                ev = self.event(league, home, away, "1x2", odds, kickoff)
+                if ev:
+                    events.append(ev)
+            meta = data.get("meta") or {}
+            total = int(meta.get("total") or 0)
+            if len(rows) < limit or (total and page * limit >= total):
+                break
+        return events
+
+
+class SapherBet(BaseBookmaker):
+    name = "SapherBet"
+    API = "https://fx.sapherb.com/v2/highlights/1"
+    HEADERS = {
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+    }
+
+    def fetch(self):
+        events, seen = [], set()
+        per_page = 20
+        max_pages = int(env("SAPHERBET_MAX_PAGES", "35"))
+        for page in range(1, max_pages + 1):
+            params = {
+                "lang": "en",
+                "country_code": "ug",
+                "page": page,
+                "per_page": per_page,
+                "boosted": 0,
+                "highlight_market_id": 0,
+                "tournament_id": 0,
+                "category_id": 0,
+                "upcoming": 0,
+                "today": 0,
+                "match_live_status": 0,
+                "order_type": "priority",
+            }
+            r = self.session.get(self.API, params=params, headers=self.HEADERS, timeout=TIMEOUT)
+            r.raise_for_status()
+            data = r.json()
+            rows = data.get("data") or []
+            if not rows:
+                break
+            new = 0
+            for m in rows:
+                if int(m.get("sport_id") or 0) != 1:
+                    continue
+                if int(m.get("status") or 0) != 0:
+                    continue
+                fs = m.get("fixture_status") or {}
+                if fs.get("status_name") and fs.get("status_name") != "not_started":
+                    continue
+
+                home = m.get("home_team")
+                away = m.get("away_team")
+                if not home or not away:
+                    continue
+                key = (normalize(home), normalize(away), m.get("date"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                new += 1
+
+                odds = {}
+                market = m.get("highlight_market") or {}
+                for o in market.get("outcomes") or []:
+                    if not isinstance(o, dict):
+                        continue
+                    if int(o.get("active", 1)) != 1:
+                        continue
+                    alias = str(o.get("alias") or o.get("outcome_name") or "").strip().upper()
+                    val = clean_odd(o.get("odds"))
+                    if not val:
+                        continue
+                    if alias in ("1", "X", "2"):
+                        odds[alias] = val
+
+                if not all(odds.get(k) for k in ("1", "X", "2")):
+                    continue
+
+                kickoff = iso_epoch(m.get("date"), 3)
+                league_parts = [p for p in (m.get("country"), m.get("tournament")) if p]
+                league = " - ".join(league_parts) if league_parts else (m.get("tournament") or "")
+
+                ev = self.event(league, home, away, "1x2", odds, kickoff)
+                if ev:
+                    events.append(ev)
+
+            last_page = int(data.get("last_page") or 0)
+            if last_page and page >= last_page:
+                break
+            if len(rows) < per_page:
+                break
+        return events
+
+
+class SportFeed(BaseBookmaker):
+    name = "SportFeed"
+    API = "https://api.sportfeed-ff.com/v3/InitialFeedService/GetBannerMatches"
+    TOKEN = "c1f64aa7-4d59-4f1c-afef-4d0d64afed23"
+    QUERY = (
+        "mIds=43291816&stIds=1&stIds=2&stIds=3&stIds=748&stIds=312839&stIds=312849"
+        "&stIds=136&stIds=137&stIds=634&stIds=639&stIds=641&stIds=276087&stIds=276088"
+        "&stIds=276089&stIds=276090&stIds=176317&stIds=276092&stIds=276093&stIds=276094"
+        "&stIds=276095&stIds=276096&stIds=311250&stIds=314179&stIds=314888&stIds=1117"
+        "&stIds=312856"
+    )
+
+    def fetch(self):
+        url = f"{self.API}/{self.TOKEN}/2/2/UG?{self.QUERY}"
+        headers = {
+            "Accept": "*/*",
+            "User-Agent": USER_AGENT,
+        }
+        r = self.session.get(url, headers=headers, timeout=TIMEOUT)
+        r.raise_for_status()
+        return _walk_sportfeed_events(r.content)
+
+
 BOOKMAKERS = [
     GSB(),
     TopBet(),
@@ -1160,6 +1607,9 @@ BOOKMAKERS = [
     Betway(),
     KBet(),
     BetPawa(),
+    Betika(),
+    SapherBet(),
+    SportFeed(),
 ]
 
 
