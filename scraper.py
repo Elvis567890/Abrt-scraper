@@ -25,7 +25,6 @@ MAX_ARBS = int(env("MAX_ARBS", "500"))
 NAME_MATCH = float(env("NAME_MATCH", "0.85"))
 KICKOFF_GAP = int(env("KICKOFF_GAP", "900"))
 MAX_PAGES = int(env("MAX_PAGES", "100"))
-GSB_COOKIE = env("GSB_COOKIE", "")
 
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
@@ -50,6 +49,7 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+# STRICT canonical market outcome sets
 MARKET_OUTCOMES = {
     "1x2": {"1", "X", "2"},
     "btts": {"yes", "no"},
@@ -59,6 +59,7 @@ MARKET_OUTCOMES = {
     "ou35": {"over", "under"},
 }
 
+# Regions used ONLY for ranking/priority, never for filtering
 AFRICA_ASIA_AMERICAS = {
     "uganda", "kenya", "tanzania", "nigeria", "ghana", "zambia", "zimbabwe", "egypt",
     "morocco", "tunisia", "algeria", "south africa", "ethiopia", "rwanda", "burundi",
@@ -92,6 +93,8 @@ LOWER_TIER_KEYWORDS = (
     "reserve", "u19", "u20", "u21", "u23", "women", "youth",
 )
 
+
+# ---------------- helpers ----------------
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
@@ -192,6 +195,8 @@ def create_session():
     return session
 
 
+# ---------------- ranking (never filtering) ----------------
+
 def league_priority(league, country=""):
     text = f"{country} {league}".lower()
     score = 0
@@ -207,6 +212,8 @@ def league_priority(league, country=""):
         score -= 80
     return score
 
+
+# ---------------- strict outcome mapping ----------------
 
 def map_outcome(label):
     s = str(label or "").strip().lower()
@@ -238,6 +245,7 @@ def make_event(book, league, home, away, market, odds, kickoff=None, country="")
         return None
     if not home or not away:
         return None
+
     allowed = MARKET_OUTCOMES[market]
     norm = {}
     for k, v in (odds or {}).items():
@@ -246,13 +254,16 @@ def make_event(book, league, home, away, market, odds, kickoff=None, country="")
             cv = clean_odd(v)
             if cv:
                 norm[mk] = cv
+
     if set(norm.keys()) != allowed:
         return None
+
     kickoff = to_epoch(kickoff)
     if re.search(r"e-?soccer|virtual|simulat|\bsrl\b", f"{league} {home} {away}", re.I):
         return None
     if kickoff and kickoff <= time.time():
         return None
+
     return {
         "bookmaker": book,
         "league": league or "",
@@ -333,6 +344,8 @@ def _proto_double(b):
         return None
     return d if math.isfinite(d) else None
 
+
+# ---------------- BetPawa protobuf decoder ----------------
 
 def _parse_betpawa_outcome(buf):
     label, odd = None, None
@@ -445,6 +458,8 @@ def _walk_betpawa_events(buf, depth=0):
     return out
 
 
+# ---------------- SportFeed protobuf decoder ----------------
+
 def _sf_parse_market_block(buf):
     odds = {}
     for fn, wt, val in _parse_proto_fields(buf):
@@ -527,6 +542,8 @@ def _walk_sportfeed_events(buf, depth=0):
     return out
 
 
+# ---------------- base bookmaker ----------------
+
 class BaseBookmaker:
     name = "base"
 
@@ -551,17 +568,16 @@ class BaseBookmaker:
 
     def safe_fetch(self):
         started = time.time()
-        events, error, debug = [], None, ""
+        events, error = [], None
         try:
             events = [e for e in self.fetch() if e]
         except Exception as exc:
             error = str(exc)
-            debug = error[:300]
-        if not events and not error:
-            debug = "no events parsed"
         return {"bookmaker": self.name, "events": events, "error": error,
-                "debug": debug, "duration": round(time.time() - started, 2)}
+                "duration": round(time.time() - started, 2)}
 
+
+# ---------------- bookmakers ----------------
 
 class GSB(BaseBookmaker):
     name = "GSB"
@@ -571,19 +587,14 @@ class GSB(BaseBookmaker):
     def __init__(self):
         super().__init__()
         self.session.headers.update({"Origin": "https://gsb.ug", "Referer": "https://gsb.ug/", "User-Agent": USER_AGENT})
-        if GSB_COOKIE:
-            self.session.headers.update({"Cookie": GSB_COOKIE})
 
     def _headers(self):
-        h = {
+        return {
             "User-Agent": USER_AGENT, "Accept": "*/*, application/json",
             "Accept-Language": "en-US,en;q=0.9", "Content-Type": "application/json",
             "Origin": "https://gsb.ug", "Referer": "https://gsb.ug/",
             "ChannelId": "4", "Language": "en-US", "BrandId": "112", "Terminal": "gsb.ug",
         }
-        if GSB_COOKIE:
-            h["Cookie"] = GSB_COOKIE
-        return h
 
     def fetch(self):
         try:
@@ -690,15 +701,14 @@ class ChampionBet(BaseBookmaker):
 
     def fetch(self):
         events = []
-        offsets = [30, 0, 60, 90, 120]
-        for offset in offsets:
+        for offset in range(0, 500, 30):
             try:
                 data = self.get_json(f"{self.BASE}top/mob?offset={offset}&{self.QUERY}", headers=self.HEADERS)
             except Exception:
-                continue
+                break
             matches = [m for m in data.get("esMatches", []) if m.get("id") and not m.get("live", False)]
             if not matches:
-                continue
+                break
             with ThreadPoolExecutor(max_workers=MAX_THREADS) as pool:
                 for fut in as_completed([pool.submit(self.fetch_match, m) for m in matches]):
                     try:
@@ -747,15 +757,12 @@ class Bet22(BaseBookmaker):
             try:
                 r = self.session.get(url, params=params, headers=self.HEADERS, timeout=TIMEOUT)
                 if r.status_code != 200:
-                    logger.warning("%s %s returned %s", self.name, feed, r.status_code)
                     break
                 data = r.json()
-            except Exception as exc:
-                logger.warning("%s %s error: %s", self.name, feed, exc)
+            except Exception:
                 break
             rows = data.get("Value") or data.get("Games") or data.get("Events") or []
             if not rows:
-                logger.warning("%s %s empty payload keys=%s", self.name, feed, list(data.keys()))
                 break
             for m in rows:
                 prices = {}
@@ -937,7 +944,7 @@ class Fortebet(BaseBookmaker):
             home, away = cname(comps[0]), cname(comps[1])
             league = ev.get("tournamentName") or ""
             kickoff = None
-            for k in ("startTime", "start_time", "kickoff", "date", "startDate", "matchDate", "startTimestamp"):
+            for k in ("startTime", "start_time", "kickoff", "date", "startDate", "matchDate"):
                 if k in ev:
                     kickoff = to_epoch(ev[k]) or iso_epoch(ev[k], 3)
                     if kickoff:
@@ -947,12 +954,9 @@ class Fortebet(BaseBookmaker):
                 items = list(odds_raw.values()) if isinstance(odds_raw, dict) else odds_raw or []
                 prices = sorted((str(o.get("outcomeId")), clean_odd(o.get("odds")))
                                 for o in items if isinstance(o, dict) and clean_odd(o.get("odds")))
-                if len(prices) < 2:
+                if len(prices) != 3:
                     continue
-                if len(prices) == 2:
-                    # fallback: assume outcomes 1 and 2 only, skip incomplete
-                    continue
-                odds = dict(zip(("1", "X", "2"), (p[1] for p in prices[:3])))
+                odds = dict(zip(("1", "X", "2"), (p[1] for p in prices)))
                 evt = self.event(league, home, away, "1x2", odds, kickoff)
                 if evt:
                     events.append(evt)
@@ -967,7 +971,7 @@ class SportyBet(BaseBookmaker):
         events, seen = [], set()
         for page in range(1, MAX_PAGES + 1):
             try:
-                data = self.post_json(self.API, {"sportId": "sr:sport:1", "marketId": "1,18",
+                data = self.post_json(self.API, {"sportId": "sr:sport:1", "marketId": "1,18,29",
                                                  "pageNum": page, "pageSize": 50, "option": 1})
             except Exception:
                 break
@@ -1009,8 +1013,7 @@ class Betway(BaseBookmaker):
               "ClientTypeId": 1, "JurisdictionId": 2, "ClientIntegratorId": 1}
 
     def fetch(self):
-        up = self.post_json(self.BASE + "getUpcoming", {**self.COMMON, "CategoryCName": "soccer",
-                                                         "MarketCName": "win-draw-win", "PremiumOnly": False})
+        up = self.post_json(self.BASE + "getUpcoming", {**self.COMMON, "CategoryCName": "soccer", "PremiumOnly": False})
         ids = [e["EventId"] for e in up.get("EventSummaries", []) if "esoccer" not in e.get("EventTableKey", "")]
         events = []
         chunks = [ids[i:i + 20] for i in range(0, len(ids), 20)]
@@ -1290,6 +1293,8 @@ BOOKMAKERS = [
 ]
 
 
+# ---------------- arbitrage ----------------
+
 def effective_odd(odd):
     return 1 + (odd - 1) * (1 - TAX_RATE)
 
@@ -1297,7 +1302,7 @@ def effective_odd(odd):
 def group_events(events):
     groups = {}
     for ev in sorted(events, key=lambda e: e["kickoff"] is None):
-        candidates = groups.setdefault(ev["market"], [])
+        candidates = groups.setdefault((ev["market"], ev["country"], ev["league"]), [])
         best, best_score = None, NAME_MATCH
         for group in candidates:
             if any(e["bookmaker"] == ev["bookmaker"] for e in group):
@@ -1331,6 +1336,7 @@ def build_arb(group):
     prob = sum(1 / effective_odd(odd) for odd, _ in best.values())
     if not MIN_PROB <= prob < PROB_LIMIT:
         return None
+
     stakes = {o: int(round(TOTAL_STAKE / effective_odd(odd) / prob / STAKE_STEP) * STAKE_STEP)
               for o, (odd, _) in best.items()}
     total = sum(stakes.values())
@@ -1340,6 +1346,7 @@ def build_arb(group):
     profit = round((min(payouts.values()) - total) / total * 100, 2)
     if profit < MIN_PROFIT:
         return None
+
     first = group[0]
     used = {book for _, book in best.values()}
     checked = all(e["kickoff"] for e in group if e["bookmaker"] in used)
@@ -1366,6 +1373,8 @@ def find_arbs(events):
     arbs.sort(key=lambda a: (a.get("priority", 0), a["profit"]), reverse=True)
     return arbs[:MAX_ARBS]
 
+
+# ---------------- output ----------------
 
 def format_arb(a):
     when = datetime.fromtimestamp(a["kickoff"], timezone.utc).strftime("%d %b %H:%M UTC") if a["kickoff"] else "kickoff unknown"
@@ -1428,7 +1437,7 @@ def scan_once():
             if r["error"]:
                 books[r["bookmaker"]] = f"FAILED: {r['error'][:120]}"
             elif not r["events"]:
-                books[r["bookmaker"]] = f"EMPTY: {r.get('debug','')[:120]}"
+                books[r["bookmaker"]] = "EMPTY: no events parsed"
             else:
                 timed = sum(1 for e in r["events"] if e["kickoff"])
                 markets_count = len({e["market"] for e in r["events"]})
