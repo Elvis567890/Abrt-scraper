@@ -49,7 +49,6 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-# STRICT canonical market outcome sets
 MARKET_OUTCOMES = {
     "1x2": {"1", "X", "2"},
     "btts": {"yes", "no"},
@@ -59,7 +58,6 @@ MARKET_OUTCOMES = {
     "ou35": {"over", "under"},
 }
 
-# Regions used ONLY for ranking/priority, never for filtering
 AFRICA_ASIA_AMERICAS = {
     "uganda", "kenya", "tanzania", "nigeria", "ghana", "zambia", "zimbabwe", "egypt",
     "morocco", "tunisia", "algeria", "south africa", "ethiopia", "rwanda", "burundi",
@@ -93,8 +91,6 @@ LOWER_TIER_KEYWORDS = (
     "reserve", "u19", "u20", "u21", "u23", "women", "youth",
 )
 
-
-# ---------------- helpers ----------------
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
@@ -195,8 +191,6 @@ def create_session():
     return session
 
 
-# ---------------- ranking (never filtering) ----------------
-
 def league_priority(league, country=""):
     text = f"{country} {league}".lower()
     score = 0
@@ -212,8 +206,6 @@ def league_priority(league, country=""):
         score -= 80
     return score
 
-
-# ---------------- strict outcome mapping ----------------
 
 def map_outcome(label):
     s = str(label or "").strip().lower()
@@ -245,7 +237,6 @@ def make_event(book, league, home, away, market, odds, kickoff=None, country="")
         return None
     if not home or not away:
         return None
-
     allowed = MARKET_OUTCOMES[market]
     norm = {}
     for k, v in (odds or {}).items():
@@ -254,16 +245,13 @@ def make_event(book, league, home, away, market, odds, kickoff=None, country="")
             cv = clean_odd(v)
             if cv:
                 norm[mk] = cv
-
     if set(norm.keys()) != allowed:
         return None
-
     kickoff = to_epoch(kickoff)
     if re.search(r"e-?soccer|virtual|simulat|\bsrl\b", f"{league} {home} {away}", re.I):
         return None
     if kickoff and kickoff <= time.time():
         return None
-
     return {
         "bookmaker": book,
         "league": league or "",
@@ -276,8 +264,6 @@ def make_event(book, league, home, away, market, odds, kickoff=None, country="")
         "priority": league_priority(league, country),
     }
 
-
-# ---------------- protobuf decoder helpers ----------------
 
 def _read_varint(buf, pos):
     result, shift = 0, 0
@@ -344,8 +330,6 @@ def _proto_double(b):
         return None
     return d if math.isfinite(d) else None
 
-
-# ---------------- BetPawa protobuf decoder ----------------
 
 def _parse_betpawa_outcome(buf):
     label, odd = None, None
@@ -458,8 +442,6 @@ def _walk_betpawa_events(buf, depth=0):
     return out
 
 
-# ---------------- SportFeed protobuf decoder ----------------
-
 def _sf_parse_market_block(buf):
     odds = {}
     for fn, wt, val in _parse_proto_fields(buf):
@@ -542,8 +524,6 @@ def _walk_sportfeed_events(buf, depth=0):
     return out
 
 
-# ---------------- base bookmaker ----------------
-
 class BaseBookmaker:
     name = "base"
 
@@ -576,8 +556,6 @@ class BaseBookmaker:
         return {"bookmaker": self.name, "events": events, "error": error,
                 "duration": round(time.time() - started, 2)}
 
-
-# ---------------- bookmakers ----------------
 
 class GSB(BaseBookmaker):
     name = "GSB"
@@ -798,6 +776,30 @@ class Melbet(Bet22):
         "Accept-Language": "en-GB,en;q=0.9",
         "User-Agent": "Mozilla/5.0",
         "Referer": "https://melbet-424658.top/",
+    }
+
+
+class Betwinner(Bet22):
+    name = "Betwinner"
+    BASE = "https://betwinner.ug/service-api"
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Accept-Language": "en-GB,en;q=0.9",
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://betwinner.ug/",
+    }
+
+
+class OneXBet(Bet22):
+    name = "1xBet"
+    BASE = "https://1xbet.ug/service-api"
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Accept-Language": "en-GB,en;q=0.9",
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://1xbet.ug/",
     }
 
 
@@ -1286,14 +1288,431 @@ class SportFeed(BaseBookmaker):
         return _walk_sportfeed_events(r.content)
 
 
+class BongoBongo(BaseBookmaker):
+    name = "BongoBongo"
+    BASE = env("BONGOBONGO_BASE", "https://www.bongobongo.ug")
+    HEADERS = {
+        "Accept": "application/json, text/plain, */*",
+        "User-Agent": USER_AGENT,
+        "Referer": "https://www.bongobongo.ug/",
+    }
+
+    def fetch(self):
+        events = []
+        seen_t = set()
+        tournaments = []
+        for date in ("today", "tomorrow", "all"):
+            try:
+                r = self.session.get(
+                    f"{self.BASE}/api/_internal/sportsbook/prematch-tournaments",
+                    params={"sport": "F", "date": date},
+                    headers=self.HEADERS, timeout=TIMEOUT)
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+            except Exception:
+                continue
+            for t in data.get("items") or []:
+                tid = t.get("tId")
+                if tid and tid not in seen_t:
+                    seen_t.add(tid)
+                    tournaments.append(t)
+        if not tournaments:
+            return []
+
+        template = env("BONGOBONGO_EVENTS_TEMPLATE", "")
+        with ThreadPoolExecutor(max_workers=MAX_THREADS) as pool:
+            futs = [pool.submit(self.fetch_tournament, t, template) for t in tournaments]
+            for fut in as_completed(futs):
+                try:
+                    events.extend(fut.result())
+                except Exception:
+                    pass
+        return events
+
+    def fetch_tournament(self, t, template):
+        tid = t.get("tId")
+        league = t.get("tName") or ""
+        country = t.get("catName") or ""
+        urls = []
+        if template:
+            urls.append(template.format(tId=tid, tournamentId=tid))
+        urls.extend([
+            f"{self.BASE}/api/_internal/sportsbook/prematch-events?tournamentId={tid}",
+            f"{self.BASE}/api/_internal/sportsbook/events?tournamentId={tid}",
+            f"{self.BASE}/api/_internal/sportsbook/tournament/{tid}/events",
+            f"{self.BASE}/api/_internal/sportsbook/prematch-tournament/{tid}/events",
+        ])
+        events = []
+        for url in urls:
+            try:
+                r = self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT)
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+            except Exception:
+                continue
+            found = []
+            self._walk(data, found, league, country, 0)
+            if found:
+                events.extend(found)
+                break
+        return events
+
+    def _walk(self, obj, out, league, country, depth):
+        if depth > 7:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse_event(obj, league, country)
+            if ev:
+                out.extend(ev)
+            for v in obj.values():
+                self._walk(v, out, league, country, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, league, country, depth + 1)
+
+    def _parse_event(self, d, league, country):
+        home = (d.get("homeTeam") or d.get("home") or d.get("homeName")
+                or d.get("team1") or d.get("home_team") or d.get("competitor1Name"))
+        away = (d.get("awayTeam") or d.get("away") or d.get("awayName")
+                or d.get("team2") or d.get("away_team") or d.get("competitor2Name"))
+        if isinstance(home, dict):
+            home = home.get("name")
+        if isinstance(away, dict):
+            away = away.get("name")
+        if not home or not away:
+            return []
+        kickoff = None
+        for k in ("startTime", "start_time", "kickoff", "startTimestamp",
+                  "matchTime", "date", "eventDate", "startDate", "scheduled"):
+            if k in d:
+                kickoff = to_epoch(d[k]) or iso_epoch(d[k], 3)
+                if kickoff:
+                    break
+        odds = {}
+        markets = d.get("markets") or d.get("odds") or d.get("betOffers") or []
+        items = list(markets.values()) if isinstance(markets, dict) else (markets if isinstance(markets, list) else [])
+        for m in items:
+            if not isinstance(m, dict):
+                continue
+            mname = str(m.get("name") or m.get("marketName") or m.get("type") or "").lower()
+            if ("1x2" not in mname and "match result" not in mname
+                    and "1 x 2" not in mname and "full time result" not in mname):
+                continue
+            for o in m.get("outcomes") or m.get("selections") or m.get("odds") or []:
+                if not isinstance(o, dict):
+                    continue
+                lbl = str(o.get("name") or o.get("label") or o.get("type") or "").upper()
+                val = o.get("odds") or o.get("price") or o.get("value")
+                if lbl in ("1", "X", "2", "HOME", "DRAW", "AWAY"):
+                    key = {"HOME": "1", "DRAW": "X", "AWAY": "2"}.get(lbl, lbl)
+                    odds[key] = val
+        if not odds:
+            for k in ("1", "X", "2", "homeOdd", "drawOdd", "awayOdd"):
+                if k in d and d[k]:
+                    key = {"homeOdd": "1", "drawOdd": "X", "awayOdd": "2"}.get(k, k)
+                    odds[key] = d[k]
+        if not odds:
+            return []
+        evt = self.event(league, home, away, "1x2", odds, kickoff, country)
+        return [evt] if evt else []
+
+
+class MozzartBet(BaseBookmaker):
+    name = "MozzartBet"
+    BASE = env("MOZZART_BASE", "https://www.mozzartbet.ug")
+    HEADERS = {"Accept": "application/json, text/plain, */*", "User-Agent": USER_AGENT,
+               "Referer": "https://www.mozzartbet.ug/"}
+
+    def fetch(self):
+        url = env("MOZZART_EVENTS_URL", f"{self.BASE}/sports/json/sports/1/leagues")
+        try:
+            r = self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT)
+            if r.status_code != 200:
+                return []
+            data = r.json()
+        except Exception:
+            return []
+        events = []
+        self._walk(data, events, 0)
+        return events
+
+    def _walk(self, obj, out, depth):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse(obj)
+            if ev:
+                out.extend(ev)
+            for v in obj.values():
+                self._walk(v, out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, depth + 1)
+
+    def _parse(self, d):
+        home = d.get("home") or d.get("homeTeam") or d.get("home_name")
+        away = d.get("away") or d.get("awayTeam") or d.get("away_name")
+        if not home or not away:
+            return []
+        odds_raw = d.get("odds") or d.get("odds1x2") or {}
+        if isinstance(odds_raw, dict):
+            norm = {"1": odds_raw.get("1") or odds_raw.get("home"),
+                    "X": odds_raw.get("X") or odds_raw.get("draw"),
+                    "2": odds_raw.get("2") or odds_raw.get("away")}
+        else:
+            return []
+        league = d.get("league") or d.get("competition") or ""
+        kickoff = d.get("startTime") or d.get("kickoff") or d.get("start")
+        evt = self.event(league, home, away, "1x2", norm, kickoff)
+        return [evt] if evt else []
+
+
+class PremierBet(BaseBookmaker):
+    name = "PremierBet"
+    BASE = env("PREMIERBET_BASE", "https://www.premierbet.ug")
+    HEADERS = {"Accept": "application/json, text/plain, */*", "User-Agent": USER_AGENT,
+               "Referer": "https://www.premierbet.ug/"}
+
+    def fetch(self):
+        url = env("PREMIERBET_EVENTS_URL", f"{self.BASE}/api/sportsbook/events")
+        try:
+            r = self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT)
+            if r.status_code != 200:
+                return []
+            data = r.json()
+        except Exception:
+            return []
+        events = []
+        self._walk(data, events, 0)
+        return events
+
+    def _walk(self, obj, out, depth):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse(obj)
+            if ev:
+                out.extend(ev)
+            for v in obj.values():
+                self._walk(v, out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, depth + 1)
+
+    def _parse(self, d):
+        home = d.get("homeTeam") or d.get("home")
+        away = d.get("awayTeam") or d.get("away")
+        if not home or not away:
+            return []
+        odds_raw = d.get("markets") or d.get("odds") or {}
+        odds = {}
+        if isinstance(odds_raw, dict):
+            m1 = odds_raw.get("1") or odds_raw.get("1x2") or odds_raw
+            if isinstance(m1, dict):
+                for k in ("1", "X", "2"):
+                    val = m1.get(k) or m1.get(k.lower()) or m1.get({"1": "home", "X": "draw", "2": "away"}[k])
+                    if val:
+                        odds[k] = val
+        elif isinstance(odds_raw, list):
+            for o in odds_raw:
+                if not isinstance(o, dict):
+                    continue
+                lbl = str(o.get("name") or o.get("label") or "").upper()
+                val = o.get("odds") or o.get("price") or o.get("value")
+                if lbl in ("1", "X", "2") and val:
+                    odds[lbl] = val
+        if not odds:
+            return []
+        league = d.get("league") or d.get("competition") or ""
+        kickoff = d.get("startTime") or d.get("kickoff") or d.get("start")
+        evt = self.event(league, home, away, "1x2", odds, kickoff)
+        return [evt] if evt else []
+
+
+class Bet9ja(BaseBookmaker):
+    name = "Bet9ja"
+    BASE = env("BET9JA_BASE", "https://ug.bet9ja.com")
+    HEADERS = {"Accept": "application/json, text/plain, */*", "User-Agent": USER_AGENT,
+               "Referer": "https://ug.bet9ja.com/"}
+
+    def fetch(self):
+        url = env("BET9JA_EVENTS_URL", f"{self.BASE}/mobile/api/sports/events")
+        try:
+            r = self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT)
+            if r.status_code != 200:
+                return []
+            data = r.json()
+        except Exception:
+            return []
+        events = []
+        self._walk(data, events, 0)
+        return events
+
+    def _walk(self, obj, out, depth):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse(obj)
+            if ev:
+                out.extend(ev)
+            for v in obj.values():
+                self._walk(v, out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, depth + 1)
+
+    def _parse(self, d):
+        home = d.get("home") or d.get("homeTeam") or d.get("team1")
+        away = d.get("away") or d.get("awayTeam") or d.get("team2")
+        if not home or not away:
+            return []
+        odds = {}
+        markets = d.get("markets") or d.get("odds") or []
+        if isinstance(markets, list):
+            for m in markets:
+                if not isinstance(m, dict):
+                    continue
+                if str(m.get("id")) not in ("1", "1x2", "1X2"):
+                    continue
+                for o in m.get("outcomes") or []:
+                    if not isinstance(o, dict):
+                        continue
+                    lbl = str(o.get("name") or o.get("label") or "").upper()
+                    val = o.get("odds") or o.get("price")
+                    if lbl in ("1", "X", "2") and val:
+                        odds[lbl] = val
+        elif isinstance(markets, dict):
+            for k in ("1", "X", "2"):
+                if k in markets:
+                    odds[k] = markets[k]
+        if not odds:
+            return []
+        league = d.get("league") or d.get("competition") or ""
+        kickoff = d.get("startTime") or d.get("kickoff") or d.get("start")
+        evt = self.event(league, home, away, "1x2", odds, kickoff)
+        return [evt] if evt else []
+
+
+class SportPesa(BaseBookmaker):
+    name = "SportPesa"
+    BASE = env("SPORTPESA_BASE", "https://www.sportpesa.ug")
+    HEADERS = {"Accept": "application/json, text/plain, */*", "User-Agent": USER_AGENT,
+               "Referer": "https://www.sportpesa.ug/"}
+
+    def fetch(self):
+        url = env("SPORTPESA_EVENTS_URL", f"{self.BASE}/api/v1/events/upcoming")
+        try:
+            r = self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT)
+            if r.status_code != 200:
+                return []
+            data = r.json()
+        except Exception:
+            return []
+        events = []
+        self._walk(data, events, 0)
+        return events
+
+    def _walk(self, obj, out, depth):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse(obj)
+            if ev:
+                out.extend(ev)
+            for v in obj.values():
+                self._walk(v, out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, depth + 1)
+
+    def _parse(self, d):
+        home = d.get("homeTeam") or d.get("home")
+        away = d.get("awayTeam") or d.get("away")
+        if not home or not away:
+            return []
+        odds = {}
+        for m in d.get("markets") or []:
+            if not isinstance(m, dict):
+                continue
+            name = str(m.get("name") or "").lower()
+            if "1x2" not in name and "match result" not in name:
+                continue
+            for o in m.get("outcomes") or []:
+                if not isinstance(o, dict):
+                    continue
+                lbl = str(o.get("name") or o.get("label") or "").upper()
+                val = o.get("odds") or o.get("price")
+                if lbl in ("1", "X", "2") and val:
+                    odds[lbl] = val
+        if not odds:
+            return []
+        league = d.get("league") or d.get("competition") or ""
+        kickoff = d.get("startTime") or d.get("kickoff") or d.get("start")
+        evt = self.event(league, home, away, "1x2", odds, kickoff)
+        return [evt] if evt else []
+
+
+class Odibets(BaseBookmaker):
+    name = "Odibets"
+    BASE = env("ODIBETS_BASE", "https://odibets.com")
+    HEADERS = {"Accept": "application/json, text/plain, */*", "User-Agent": USER_AGENT,
+               "Referer": "https://odibets.com/"}
+
+    def fetch(self):
+        url = env("ODIBETS_EVENTS_URL", f"{self.BASE}/api/events/upcoming")
+        try:
+            r = self.session.get(url, headers=self.HEADERS, timeout=TIMEOUT)
+            if r.status_code != 200:
+                return []
+            data = r.json()
+        except Exception:
+            return []
+        events = []
+        self._walk(data, events, 0)
+        return events
+
+    def _walk(self, obj, out, depth):
+        if depth > 6:
+            return
+        if isinstance(obj, dict):
+            ev = self._parse(obj)
+            if ev:
+                out.extend(ev)
+            for v in obj.values():
+                self._walk(v, out, depth + 1)
+        elif isinstance(obj, list):
+            for v in obj:
+                self._walk(v, out, depth + 1)
+
+    def _parse(self, d):
+        home = d.get("home") or d.get("homeTeam")
+        away = d.get("away") or d.get("awayTeam")
+        if not home or not away:
+            return []
+        odds = {}
+        for k in ("1", "X", "2"):
+            val = d.get(k) or d.get(k.lower())
+            if val:
+                odds[k] = val
+        if not odds and isinstance(d.get("odds"), dict):
+            odds = {"1": d["odds"].get("1"), "X": d["odds"].get("X"), "2": d["odds"].get("2")}
+        if not odds:
+            return []
+        league = d.get("league") or d.get("competition") or ""
+        kickoff = d.get("startTime") or d.get("kickoff") or d.get("start")
+        evt = self.event(league, home, away, "1x2", odds, kickoff)
+        return [evt] if evt else []
+
+
 BOOKMAKERS = [
-    GSB(), TopBet(), ChampionBet(), Bet22(), Melbet(), Betmaster(),
-    AbaBet(), Fortebet(), SportyBet(), Betway(), KBet(), BetPawa(),
+    GSB(), TopBet(), ChampionBet(), Bet22(), Melbet(), Betwinner(), OneXBet(),
+    Betmaster(), AbaBet(), Fortebet(), SportyBet(), Betway(), KBet(), BetPawa(),
     Betika(), SapherBet(), SportFeed(),
+    BongoBongo(), MozzartBet(), PremierBet(), Bet9ja(), SportPesa(), Odibets(),
 ]
 
-
-# ---------------- arbitrage ----------------
 
 def effective_odd(odd):
     return 1 + (odd - 1) * (1 - TAX_RATE)
@@ -1336,7 +1755,6 @@ def build_arb(group):
     prob = sum(1 / effective_odd(odd) for odd, _ in best.values())
     if not MIN_PROB <= prob < PROB_LIMIT:
         return None
-
     stakes = {o: int(round(TOTAL_STAKE / effective_odd(odd) / prob / STAKE_STEP) * STAKE_STEP)
               for o, (odd, _) in best.items()}
     total = sum(stakes.values())
@@ -1346,7 +1764,6 @@ def build_arb(group):
     profit = round((min(payouts.values()) - total) / total * 100, 2)
     if profit < MIN_PROFIT:
         return None
-
     first = group[0]
     used = {book for _, book in best.values()}
     checked = all(e["kickoff"] for e in group if e["bookmaker"] in used)
@@ -1373,8 +1790,6 @@ def find_arbs(events):
     arbs.sort(key=lambda a: (a.get("priority", 0), a["profit"]), reverse=True)
     return arbs[:MAX_ARBS]
 
-
-# ---------------- output ----------------
 
 def format_arb(a):
     when = datetime.fromtimestamp(a["kickoff"], timezone.utc).strftime("%d %b %H:%M UTC") if a["kickoff"] else "kickoff unknown"
